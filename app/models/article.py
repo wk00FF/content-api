@@ -1,8 +1,19 @@
-﻿import datetime
+﻿from __future__ import annotations
 
-from sqlalchemy import DateTime, func, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+import datetime
+from sqlalchemy import Column, DateTime, ForeignKey, String, Table, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+# from app.models import Category, Author, Comment, Tag
+
 from app.models.base import Base
+
+article_tags = Table(
+    "article_tags",
+    Base.metadata,
+    Column("article_id", ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+)
 
 
 class Article(Base):
@@ -12,5 +23,20 @@ class Article(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
+    category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
+    )
+    author_id: Mapped[int | None] = mapped_column(
+        ForeignKey("authors.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    category: Mapped["Category"] = relationship(back_populates="articles")
+    author: Mapped["Author"] = relationship(back_populates="articles")
+    tags: Mapped[list["Tag"]] = relationship(secondary=article_tags, back_populates="articles")
+    comments: Mapped[list["Comment"]] = relationship(back_populates="article", cascade="all, delete-orphan")
