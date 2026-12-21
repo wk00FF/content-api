@@ -1,0 +1,16 @@
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: content_api_db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: content_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

@@ -1,0 +1,8 @@
+/.idea
+/.kilo
+.env
+
+.venv/
+__pycache__/
+*.pyc
+alembic/versions/*.py
