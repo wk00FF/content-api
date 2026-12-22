@@ -1,0 +1,78 @@
+from typing import List
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models import Tag
+from app.schemas.tag import TagCreate, TagResponse
+
+router = APIRouter(prefix="/tags", tags=["Tags"])
+
+
+@router.post("/", response_model=TagResponse)
+async def create_tag(
+    tag_in: TagCreate,
+    db: AsyncSession = Depends(get_db),
+) -> TagResponse:
+    tag = Tag(
+        name=tag_in.name,
+        slug=tag_in.slug,
+    )
+
+    db.add(tag)
+    await db.commit()
+    await db.refresh(tag)
+    return TagResponse.model_validate(tag)
+
+
+@router.get("/", response_model=List[TagResponse])
+async def list_tags(
+    db: AsyncSession = Depends(get_db),
+) -> List[TagResponse]:
+    result = await db.execute(select(Tag))
+    tags = result.scalars().all()
+    return [TagResponse.model_validate(tag) for tag in tags]
+
+
+@router.get("/{tag_id}", response_model=TagResponse)
+async def get_tag(
+    tag_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> TagResponse:
+    tag = await db.get(Tag, tag_id)
+    if tag is None:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    return TagResponse.model_validate(tag)
+
+
+@router.put("/{tag_id}", response_model=TagResponse)
+async def update_tag(
+    tag_id: int,
+    tag_in: TagCreate,
+    db: AsyncSession = Depends(get_db),
+) -> TagResponse:
+    tag = await db.get(Tag, tag_id)
+    if tag is None:
+        raise HTTPException(status_code=404, detail="Tag not found")
+
+    tag.name = tag_in.name
+    tag.slug = tag_in.slug
+
+    await db.commit()
+    await db.refresh(tag)
+    return TagResponse.model_validate(tag)
+
+
+@router.delete("/{tag_id}")
+async def delete_tag(
+    tag_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    tag = await db.get(Tag, tag_id)
+    if tag is None:
+        raise HTTPException(status_code=404, detail="Tag not found")
+
+    await db.delete(tag)
+    await db.commit()
