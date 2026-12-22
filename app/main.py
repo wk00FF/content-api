@@ -2,8 +2,6 @@ from fastapi import FastAPI
 
 from app.config import settings
 from app.database import engine
-from app.models.base import Base
-from app.models.article import Article
 from app.routers.articles import router
 from app.routers.categories import router as categories_router
 from app.routers.tags import router as tags_router
