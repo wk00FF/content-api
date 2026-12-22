@@ -1,6 +1,6 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,7 +11,7 @@ from app.schemas.tag import TagCreate, TagResponse
 router = APIRouter(prefix="/tags", tags=["Tags"])
 
 
-@router.post("/", response_model=TagResponse)
+@router.post("/", response_model=TagResponse, status_code=status.HTTP_201_CREATED)
 async def create_tag(
     tag_in: TagCreate,
     db: AsyncSession = Depends(get_db),
@@ -65,7 +65,7 @@ async def update_tag(
     return TagResponse.model_validate(tag)
 
 
-@router.delete("/{tag_id}")
+@router.delete("/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_tag(
     tag_id: int,
     db: AsyncSession = Depends(get_db),

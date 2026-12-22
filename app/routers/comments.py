@@ -1,6 +1,6 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,7 +11,7 @@ from app.schemas.comment import CommentCreate, CommentResponse
 router = APIRouter(prefix="/comments", tags=["Comments"])
 
 
-@router.post("/", response_model=CommentResponse)
+@router.post("/", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
 async def create_comment(
     comment_in: CommentCreate,
     db: AsyncSession = Depends(get_db),
@@ -69,7 +69,7 @@ async def update_comment(
     return CommentResponse.model_validate(comment)
 
 
-@router.delete("/{comment_id}")
+@router.delete("/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_comment(
     comment_id: int,
     db: AsyncSession = Depends(get_db),

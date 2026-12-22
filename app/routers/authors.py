@@ -1,6 +1,6 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,7 +11,7 @@ from app.schemas.author import AuthorCreate, AuthorResponse
 router = APIRouter(prefix="/authors", tags=["Authors"])
 
 
-@router.post("/", response_model=AuthorResponse)
+@router.post("/", response_model=AuthorResponse, status_code=status.HTTP_201_CREATED)
 async def create_author(
     author_in: AuthorCreate,
     db: AsyncSession = Depends(get_db),
@@ -65,7 +65,7 @@ async def update_author(
     return AuthorResponse.model_validate(author)
 
 
-@router.delete("/{author_id}")
+@router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_author(
     author_id: int,
     db: AsyncSession = Depends(get_db),
