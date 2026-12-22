@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models import Author, Category, Comment, Tag
+    from app.models import Category, Comment, Tag, User
 
 article_tags = Table(
     "article_tags",
@@ -29,8 +29,8 @@ class Article(Base):
     category_id: Mapped[int | None] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
     )
-    author_id: Mapped[int | None] = mapped_column(
-        ForeignKey("authors.id", ondelete="SET NULL"), nullable=True
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
@@ -39,7 +39,7 @@ class Article(Base):
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
     category: Mapped[Category] = relationship(back_populates="articles")
-    author: Mapped[Author] = relationship(back_populates="articles")
+    user: Mapped[User] = relationship(back_populates="articles")
     tags: Mapped[list[Tag]] = relationship(secondary=article_tags, back_populates="articles")
     comments: Mapped[list[Comment]] = relationship(
         back_populates="article", cascade="all, delete-orphan"

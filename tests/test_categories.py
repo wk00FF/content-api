@@ -4,7 +4,7 @@ import pytest
 @pytest.mark.asyncio
 async def test_category_crud(client):
     # create
-    r = await client.post("/api/v1/categories/", json={"name": "Tech", "slug": "tech"})
+    r = await client.post("/api/v1/categories/", json={"name": "Tech"})
     assert r.status_code == 201
     cat = r.json()
     assert cat["name"] == "Tech"
@@ -12,7 +12,7 @@ async def test_category_crud(client):
     cid = cat["id"]
 
     # duplicate name/slug -> 409
-    r = await client.post("/api/v1/categories/", json={"name": "Tech", "slug": "tech"})
+    r = await client.post("/api/v1/categories/", json={"name": "Tech"})
     assert r.status_code == 409
 
     # list
@@ -31,18 +31,15 @@ async def test_category_crud(client):
     # update
     r = await client.put(
         f"/api/v1/categories/{cid}",
-        json={"name": "Technology", "slug": "technology"},
+        json={"name": "Technology"},
     )
     assert r.status_code == 200
     assert r.json()["name"] == "Technology"
+    assert r.json()["slug"] == "technology"
 
     # update not found
-    r = await client.put("/api/v1/categories/9999", json={"name": "X", "slug": "x"})
+    r = await client.put("/api/v1/categories/9999", json={"name": "X"})
     assert r.status_code == 404
-
-    # invalid slug -> 422
-    r = await client.post("/api/v1/categories/", json={"name": "Bad", "slug": "Hello World"})
-    assert r.status_code == 422
 
     # delete
     r = await client.delete(f"/api/v1/categories/{cid}")

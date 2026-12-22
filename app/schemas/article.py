@@ -2,22 +2,17 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.author import AuthorResponse
 from app.schemas.category import CategoryResponse
 from app.schemas.comment import CommentResponse
 from app.schemas.tag import TagResponse
+from app.schemas.user import UserResponse
 
 
 class ArticleCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
-    slug: str = Field(
-        min_length=1,
-        max_length=512,
-        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
-    )
     content: str | None = None
     category_id: int | None = None
-    author_id: int | None = None
+    user_id: int | None = None
     tag_ids: list[int] | None = None
 
     @field_validator("tag_ids", mode="before")
@@ -34,7 +29,7 @@ class ArticleResponse(BaseModel):
     slug: str
     content: str | None = None
     category: CategoryResponse | None = None
-    author: AuthorResponse | None = None
+    user: UserResponse | None = None
     tags: list[TagResponse] = []
     comments: list[CommentResponse] = []
     created_at: datetime

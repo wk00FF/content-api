@@ -8,6 +8,7 @@ from alembic import context
 from app.config import settings
 from app.models.article import Article  # noqa: F401  ensure model is registered for autogenerate
 from app.models.base import Base
+from app.models.user import User  # noqa: F401  ensure model is registered for autogenerate
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

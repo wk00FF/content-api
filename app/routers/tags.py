@@ -1,3 +1,4 @@
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import Tag
 from app.schemas.tag import TagCreate, TagResponse
+from app.utils.slug import generate_unique_slug
 
 router = APIRouter(prefix="/tags", tags=["Tags"])
 
@@ -15,9 +17,10 @@ async def create_tag(
     tag_in: TagCreate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TagResponse:
+    slug = await generate_unique_slug(db, Tag, tag_in.name)
     tag = Tag(
         name=tag_in.name,
-        slug=tag_in.slug,
+        slug=slug,
     )
 
     db.add(tag)
@@ -57,7 +60,7 @@ async def update_tag(
         raise HTTPException(status_code=404, detail="Tag not found")
 
     tag.name = tag_in.name
-    tag.slug = tag_in.slug
+    tag.slug = await generate_unique_slug(db, Tag, tag_in.name, exclude_id=tag_id)
 
     await db.commit()
     await db.refresh(tag)

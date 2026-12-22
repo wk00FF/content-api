@@ -1,3 +1,4 @@
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import Category
 from app.schemas.category import CategoryCreate, CategoryResponse
+from app.utils.slug import generate_unique_slug
 
 router = APIRouter(prefix="/categories", tags=["Categories"])
 
@@ -15,9 +17,10 @@ async def create_category(
     category_in: CategoryCreate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> CategoryResponse:
+    slug = await generate_unique_slug(db, Category, category_in.name)
     category = Category(
         name=category_in.name,
-        slug=category_in.slug,
+        slug=slug,
     )
 
     db.add(category)
@@ -57,7 +60,9 @@ async def update_category(
         raise HTTPException(status_code=404, detail="Category not found")
 
     category.name = category_in.name
-    category.slug = category_in.slug
+    category.slug = await generate_unique_slug(
+        db, Category, category_in.name, exclude_id=category_id
+    )
 
     await db.commit()
     await db.refresh(category)

@@ -8,27 +8,27 @@ async def test_article_crud(client):
     assert r.status_code == 200
     assert r.json() == []
 
-    # create with non-existent category/author/tag -> 404
+    # create with non-existent category/user/tag -> 404
     r = await client.post(
         "/api/v1/articles/",
-        json={"title": "T", "slug": "t", "category_id": 9999},
+        json={"title": "T", "category_id": 9999},
     )
     assert r.status_code == 404
     r = await client.post(
         "/api/v1/articles/",
-        json={"title": "T", "slug": "t", "author_id": 9999},
+        json={"title": "T", "user_id": 9999},
     )
     assert r.status_code == 404
     r = await client.post(
         "/api/v1/articles/",
-        json={"title": "T", "slug": "t", "tag_ids": [9999]},
+        json={"title": "T", "tag_ids": [9999]},
     )
     assert r.status_code == 404
 
     # create
     r = await client.post(
         "/api/v1/articles/",
-        json={"title": "Hello", "slug": "hello", "content": "world"},
+        json={"title": "Hello", "content": "world"},
     )
     assert r.status_code == 201
     art = r.json()
@@ -36,11 +36,12 @@ async def test_article_crud(client):
     assert art["slug"] == "hello"
     aid = art["id"]
 
-    # duplicate slug -> 409
+    # duplicate slug -> auto-suffixed "hello-2"
     r = await client.post(
-        "/api/v1/articles/", json={"title": "Hello2", "slug": "hello"}
+        "/api/v1/articles/", json={"title": "Hello"}
     )
-    assert r.status_code == 409
+    assert r.status_code == 201
+    assert r.json()["slug"] == "hello-2"
 
     # get
     r = await client.get(f"/api/v1/articles/{aid}")
@@ -51,43 +52,38 @@ async def test_article_crud(client):
     r = await client.get("/api/v1/articles/9999")
     assert r.status_code == 404
 
-    # PUT update title, slug, content
+    # PUT update title, content
     r = await client.put(
         f"/api/v1/articles/{aid}",
-        json={"title": "Updated", "slug": "updated", "content": "new"},
+        json={"title": "Updated", "content": "new"},
     )
     assert r.status_code == 200
     assert r.json()["title"] == "Updated"
     assert r.json()["slug"] == "updated"
     assert r.json()["content"] == "new"
 
-    # PUT reset category_id and author_id to null
+    # PUT reset category_id and user_id to null
     r = await client.put(
         f"/api/v1/articles/{aid}",
         json={
             "title": "Updated",
-            "slug": "updated",
             "content": "new",
             "category_id": None,
-            "author_id": None,
+            "user_id": None,
         },
     )
     assert r.status_code == 200
     assert r.json()["category"] is None
-    assert r.json()["author"] is None
+    assert r.json()["user"] is None
 
     # PUT not found
     r = await client.put(
-        "/api/v1/articles/9999", json={"title": "X", "slug": "x", "content": "c"}
+        "/api/v1/articles/9999", json={"title": "X", "content": "c"}
     )
     assert r.status_code == 404
 
-    # invalid slug -> 422
-    r = await client.post("/api/v1/articles/", json={"title": "Bad", "slug": "Hello World"})
-    assert r.status_code == 422
-
     # empty title -> 422
-    r = await client.post("/api/v1/articles/", json={"title": "", "slug": "empty"})
+    r = await client.post("/api/v1/articles/", json={"title": ""})
     assert r.status_code == 422
 
     # DELETE

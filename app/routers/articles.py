@@ -1,11 +1,14 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, status
+﻿from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.models import Article, Author, Category, Tag
+from app.models import Article, Category, Tag, User
 from app.schemas.article import ArticleCreate, ArticleResponse
+from app.utils.slug import generate_unique_slug
 
 router = APIRouter(prefix="/articles", tags=["Articles"])
 
@@ -19,7 +22,7 @@ async def get_article_or_404(
         .where(Article.id == article_id)
         .options(
             selectinload(Article.category),
-            selectinload(Article.author),
+            selectinload(Article.user),
             selectinload(Article.tags),
             selectinload(Article.comments),
         )
@@ -35,9 +38,10 @@ async def create_article(
     article_in: ArticleCreate,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ArticleResponse:
+    slug = await generate_unique_slug(db, Article, article_in.title)
     article = Article(
         title=article_in.title,
-        slug=article_in.slug,
+        slug=slug,
         content=article_in.content,
     )
     if article_in.category_id is not None:
@@ -45,11 +49,11 @@ async def create_article(
         if category is None:
             raise HTTPException(status_code=404, detail="Category not found")
         article.category = category
-    if article_in.author_id is not None:
-        author = await db.get(Author, article_in.author_id)
-        if author is None:
-            raise HTTPException(status_code=404, detail="Author not found")
-        article.author = author
+    if article_in.user_id is not None:
+        user = await db.get(User, article_in.user_id)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        article.user = user
     if article_in.tag_ids is not None:
         unique_tag_ids = set(article_in.tag_ids)
         tags = (await db.scalars(select(Tag).where(Tag.id.in_(unique_tag_ids)))).all()
@@ -69,7 +73,7 @@ async def list_articles(
     result = await db.execute(
         select(Article).options(
             selectinload(Article.category),
-            selectinload(Article.author),
+            selectinload(Article.user),
             selectinload(Article.tags),
             selectinload(Article.comments),
         )
@@ -96,7 +100,7 @@ async def update_article(
     article = await get_article_or_404(article_id, db)
 
     article.title = article_in.title
-    article.slug = article_in.slug
+    article.slug = await generate_unique_slug(db, Article, article_in.title, exclude_id=article_id)
     article.content = article_in.content
 
     if article_in.category_id is not None:
@@ -108,14 +112,14 @@ async def update_article(
         article.category = None  # type: ignore[assignment]
         article.category_id = None
 
-    if article_in.author_id is not None:
-        author = await db.get(Author, article_in.author_id)
-        if author is None:
-            raise HTTPException(status_code=404, detail="Author not found")
-        article.author = author
+    if article_in.user_id is not None:
+        user = await db.get(User, article_in.user_id)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        article.user = user
     else:
-        article.author = None  # type: ignore[assignment]
-        article.author_id = None
+        article.user = None  # type: ignore[assignment]
+        article.user_id = None
 
     if article_in.tag_ids is not None:
         unique_tag_ids = set(article_in.tag_ids)
