@@ -12,11 +12,11 @@ from app.routers.comments import router as comments_router
 
 app = FastAPI(title=settings.app_name)
 
-app.include_router(router)
-app.include_router(categories_router)
-app.include_router(tags_router)
-app.include_router(authors_router)
-app.include_router(comments_router)
+app.include_router(router, prefix=settings.api_v1_prefix)
+app.include_router(categories_router, prefix=settings.api_v1_prefix)
+app.include_router(tags_router, prefix=settings.api_v1_prefix)
+app.include_router(authors_router, prefix=settings.api_v1_prefix)
+app.include_router(comments_router, prefix=settings.api_v1_prefix)
 
 @app.get("/", response_model=dict)
 def root() -> dict:
