@@ -16,3 +16,8 @@ jobs:
       - run: ruff check .
       - run: mypy app
       - run: pytest
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          APP_NAME: content-api
+          DEBUG: "false"
+          API_V1_PREFIX: /api/v1
