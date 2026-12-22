@@ -23,7 +23,10 @@ async def test_author_crud(client):
     r = await client.get("/api/v1/authors/9999")
     assert r.status_code == 404
 
-    r = await client.put(f"/api/v1/authors/{aid}", json={"name": "Johnny", "email": "johnny@example.com"})
+    r = await client.put(
+        f"/api/v1/authors/{aid}",
+        json={"name": "Johnny", "email": "johnny@example.com"},
+    )
     assert r.status_code == 200
     assert r.json()["name"] == "Johnny"
 

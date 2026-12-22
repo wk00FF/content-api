@@ -1,8 +1,8 @@
 import pytest
-from sqlalchemy import event, text
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
-from httpx import AsyncClient, ASGITransport
 
 from app.database import get_db
 from app.main import app

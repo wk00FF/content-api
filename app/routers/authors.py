@@ -1,4 +1,3 @@
-from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -14,7 +13,7 @@ router = APIRouter(prefix="/authors", tags=["Authors"])
 @router.post("/", response_model=AuthorResponse, status_code=status.HTTP_201_CREATED)
 async def create_author(
     author_in: AuthorCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> AuthorResponse:
     author = Author(
         name=author_in.name,
@@ -27,10 +26,10 @@ async def create_author(
     return AuthorResponse.model_validate(author)
 
 
-@router.get("/", response_model=List[AuthorResponse])
+@router.get("/", response_model=list[AuthorResponse])
 async def list_authors(
-    db: AsyncSession = Depends(get_db),
-) -> List[AuthorResponse]:
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[AuthorResponse]:
     result = await db.execute(select(Author))
     authors = result.scalars().all()
     return [AuthorResponse.model_validate(author) for author in authors]
@@ -39,7 +38,7 @@ async def list_authors(
 @router.get("/{author_id}", response_model=AuthorResponse)
 async def get_author(
     author_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> AuthorResponse:
     author = await db.get(Author, author_id)
     if author is None:
@@ -51,7 +50,7 @@ async def get_author(
 async def update_author(
     author_id: int,
     author_in: AuthorCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> AuthorResponse:
     author = await db.get(Author, author_id)
     if author is None:
@@ -68,7 +67,7 @@ async def update_author(
 @router.delete("/{author_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_author(
     author_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> None:
     author = await db.get(Author, author_id)
     if author is None:

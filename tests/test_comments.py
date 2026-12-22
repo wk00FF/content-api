@@ -32,7 +32,10 @@ async def test_comment_crud(client):
     r = await client.get("/api/v1/comments/9999")
     assert r.status_code == 404
 
-    r = await client.put(f"/api/v1/comments/{cid}", json={"text": "updated", "article_id": article_id})
+    r = await client.put(
+        f"/api/v1/comments/{cid}",
+        json={"text": "updated", "article_id": article_id},
+    )
     assert r.status_code == 200
     assert r.json()["text"] == "updated"
 

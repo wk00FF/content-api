@@ -29,7 +29,10 @@ async def test_category_crud(client):
     assert r.status_code == 404
 
     # update
-    r = await client.put(f"/api/v1/categories/{cid}", json={"name": "Technology", "slug": "technology"})
+    r = await client.put(
+        f"/api/v1/categories/{cid}",
+        json={"name": "Technology", "slug": "technology"},
+    )
     assert r.status_code == 200
     assert r.json()["name"] == "Technology"
 

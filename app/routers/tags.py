@@ -1,4 +1,3 @@
-from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -14,7 +13,7 @@ router = APIRouter(prefix="/tags", tags=["Tags"])
 @router.post("/", response_model=TagResponse, status_code=status.HTTP_201_CREATED)
 async def create_tag(
     tag_in: TagCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TagResponse:
     tag = Tag(
         name=tag_in.name,
@@ -27,10 +26,10 @@ async def create_tag(
     return TagResponse.model_validate(tag)
 
 
-@router.get("/", response_model=List[TagResponse])
+@router.get("/", response_model=list[TagResponse])
 async def list_tags(
-    db: AsyncSession = Depends(get_db),
-) -> List[TagResponse]:
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[TagResponse]:
     result = await db.execute(select(Tag))
     tags = result.scalars().all()
     return [TagResponse.model_validate(tag) for tag in tags]
@@ -39,7 +38,7 @@ async def list_tags(
 @router.get("/{tag_id}", response_model=TagResponse)
 async def get_tag(
     tag_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TagResponse:
     tag = await db.get(Tag, tag_id)
     if tag is None:
@@ -51,7 +50,7 @@ async def get_tag(
 async def update_tag(
     tag_id: int,
     tag_in: TagCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> TagResponse:
     tag = await db.get(Tag, tag_id)
     if tag is None:
@@ -68,7 +67,7 @@ async def update_tag(
 @router.delete("/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_tag(
     tag_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> None:
     tag = await db.get(Tag, tag_id)
     if tag is None:

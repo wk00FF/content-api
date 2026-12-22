@@ -1,6 +1,4 @@
-﻿from typing import List
-
-from fastapi import APIRouter, Depends, HTTPException, status
+﻿from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -35,7 +33,7 @@ async def get_article_or_404(
 @router.post("/", response_model=ArticleResponse, status_code=status.HTTP_201_CREATED)
 async def create_article(
     article_in: ArticleCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ArticleResponse:
     article = Article(
         title=article_in.title,
@@ -57,17 +55,17 @@ async def create_article(
         tags = (await db.scalars(select(Tag).where(Tag.id.in_(unique_tag_ids)))).all()
         if len(tags) != len(unique_tag_ids):
             raise HTTPException(status_code=404, detail="One or more tags not found")
-        article.tags = tags
+        article.tags = list(tags)
     db.add(article)
     await db.commit()
     article = await get_article_or_404(article.id, db)
     return ArticleResponse.model_validate(article)
 
 
-@router.get("/", response_model=List[ArticleResponse])
+@router.get("/", response_model=list[ArticleResponse])
 async def list_articles(
-    db: AsyncSession = Depends(get_db),
-) -> List[ArticleResponse]:
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[ArticleResponse]:
     result = await db.execute(
         select(Article).options(
             selectinload(Article.category),
@@ -83,7 +81,7 @@ async def list_articles(
 @router.get("/{article_id}", response_model=ArticleResponse)
 async def get_article(
     article_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ArticleResponse:
     article = await get_article_or_404(article_id, db)
     return ArticleResponse.model_validate(article)
@@ -93,7 +91,7 @@ async def get_article(
 async def update_article(
     article_id: int,
     article_in: ArticleCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ArticleResponse:
     article = await get_article_or_404(article_id, db)
 
@@ -107,7 +105,7 @@ async def update_article(
             raise HTTPException(status_code=404, detail="Category not found")
         article.category = category
     else:
-        article.category = None
+        article.category = None  # type: ignore[assignment]
         article.category_id = None
 
     if article_in.author_id is not None:
@@ -116,7 +114,7 @@ async def update_article(
             raise HTTPException(status_code=404, detail="Author not found")
         article.author = author
     else:
-        article.author = None
+        article.author = None  # type: ignore[assignment]
         article.author_id = None
 
     if article_in.tag_ids is not None:
@@ -124,7 +122,7 @@ async def update_article(
         tags = (await db.scalars(select(Tag).where(Tag.id.in_(unique_tag_ids)))).all()
         if len(tags) != len(unique_tag_ids):
             raise HTTPException(status_code=404, detail="One or more tags not found")
-        article.tags = tags
+        article.tags = list(tags)
     else:
         article.tags = []
 
@@ -136,7 +134,7 @@ async def update_article(
 @router.delete("/{article_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_article(
     article_id: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> None:
     article = await get_article_or_404(article_id, db)
 

@@ -3,12 +3,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
-from app.database import engine
 from app.routers.articles import router
-from app.routers.categories import router as categories_router
-from app.routers.tags import router as tags_router
 from app.routers.authors import router as authors_router
+from app.routers.categories import router as categories_router
 from app.routers.comments import router as comments_router
+from app.routers.tags import router as tags_router
 
 app = FastAPI(title=settings.app_name)
 
