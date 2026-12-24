@@ -15,6 +15,15 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: content_api_redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   app:
     image: wk00ff/content-api:latest        # ← вот это вместо build: .
     container_name: content_api_app
@@ -25,8 +34,11 @@ services:
       APP_NAME: Content API
       DEBUG: "false"
       API_V1_PREFIX: /api/v1
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
 

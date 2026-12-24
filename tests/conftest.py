@@ -1,3 +1,4 @@
+import fakeredis.aioredis
 import pytest
 from fastapi import APIRouter, Depends
 from httpx import ASGITransport, AsyncClient
@@ -14,6 +15,12 @@ from app.security import create_access_token, hash_password
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+
+
+@pytest.fixture(autouse=True)
+def mock_redis(monkeypatch):
+    fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("app.cache.redis_client", fake_redis)
 
 
 @event.listens_for(test_engine.sync_engine, "connect")

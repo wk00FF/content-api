@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.cache import delete_cache, delete_pattern, get_cache, set_cache
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import Article, Category, Tag, User
@@ -63,6 +64,8 @@ async def create_article(
         article.tags = list(tags)
     db.add(article)
     await db.commit()
+    await delete_cache(f"article:{article.id}")
+    await delete_pattern("articles:list:*")
     article = await get_article_or_404(article.id, db)
     return ArticleResponse.model_validate(article)
 
@@ -100,6 +103,24 @@ async def list_articles(
     sort_column = getattr(Article, sort_by)
     sort_expr = sort_column.asc() if order == "asc" else sort_column.desc()
 
+    is_default_list = (
+        offset == 0
+        and category_id is None
+        and user_id is None
+        and tag_id is None
+        and search is None
+        and sort_by == "created_at"
+        and order == "desc"
+    )
+
+    if is_default_list:
+        cached = await get_cache("articles:list:default")
+        if cached is not None:
+            return Page[ArticleResponse].model_validate_json(cached)
+
+    count_stmt = select(func.count()).select_from(Article).where(*filters)
+    total = (await db.execute(count_stmt)).scalar_one()
+
     result = await db.execute(
         select(Article)
         .where(*filters)
@@ -114,12 +135,17 @@ async def list_articles(
         .offset(offset)
     )
     articles = result.scalars().all()
-    return Page[ArticleResponse](
+    page = Page[ArticleResponse](
         items=[ArticleResponse.model_validate(a) for a in articles],
         total=total,
         limit=limit,
         offset=offset,
     )
+
+    if is_default_list:
+        await set_cache("articles:list:default", page.model_dump_json(), expire=60)
+
+    return page
 
 
 @router.get("/{article_id}", response_model=ArticleResponse)
@@ -127,8 +153,14 @@ async def get_article(
     article_id: int,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ArticleResponse:
+    cached = await get_cache(f"article:{article_id}")
+    if cached is not None:
+        return ArticleResponse.model_validate_json(cached)
+
     article = await get_article_or_404(article_id, db)
-    return ArticleResponse.model_validate(article)
+    article_response = ArticleResponse.model_validate(article)
+    await set_cache(f"article:{article_id}", article_response.model_dump_json(), expire=60)
+    return article_response
 
 
 @router.put("/{article_id}", response_model=ArticleResponse)
@@ -166,6 +198,8 @@ async def update_article(
         article.tags = []
 
     await db.commit()
+    await delete_cache(f"article:{article.id}")
+    await delete_pattern("articles:list:*")
     article = await get_article_or_404(article.id, db)
     return ArticleResponse.model_validate(article)
 
@@ -181,5 +215,7 @@ async def delete_article(
     if article.user_id != current_user.id and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
+    await delete_cache(f"article:{article_id}")
+    await delete_pattern("articles:list:*")
     await db.delete(article)
     await db.commit()
