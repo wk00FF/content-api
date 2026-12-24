@@ -23,9 +23,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
     cursor.close()
 
 
-TestingSessionLocal = async_sessionmaker(
-    bind=test_engine, expire_on_commit=False
-)
+TestingSessionLocal = async_sessionmaker(bind=test_engine, expire_on_commit=False)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -61,6 +59,26 @@ async def admin_user(test_session: AsyncSession) -> User:
     await test_session.commit()
     await test_session.refresh(admin)
     return admin
+
+
+@pytest.fixture
+async def regular_user(test_session: AsyncSession) -> User:
+    user = User(
+        email="user@example.com",
+        name="User",
+        hashed_password=hash_password("user12345"),
+        is_active=True,
+        is_superuser=False,
+    )
+    test_session.add(user)
+    await test_session.commit()
+    await test_session.refresh(user)
+    return user
+
+
+@pytest.fixture
+async def regular_token(regular_user: User) -> str:
+    return create_access_token(regular_user.id)
 
 
 @pytest.fixture
