@@ -2,8 +2,7 @@ import pytest
 from fastapi import APIRouter, Depends
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.database import get_db
 from app.dependencies import get_current_user
@@ -24,8 +23,8 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
     cursor.close()
 
 
-TestingSessionLocal = sessionmaker(
-    bind=test_engine, class_=AsyncSession, expire_on_commit=False
+TestingSessionLocal = async_sessionmaker(
+    bind=test_engine, expire_on_commit=False
 )
 
 

@@ -12,7 +12,6 @@ class ArticleCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     content: str | None = None
     category_id: int | None = None
-    user_id: int | None = None
     tag_ids: list[int] | None = None
 
     @field_validator("tag_ids", mode="before")

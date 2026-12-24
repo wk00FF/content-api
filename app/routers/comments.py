@@ -1,10 +1,14 @@
+from __future__ import annotations
+
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Article, Comment
+from app.dependencies import get_current_user
+from app.models import Article, Comment, User
 from app.schemas.comment import CommentCreate, CommentResponse
 
 router = APIRouter(prefix="/comments", tags=["Comments"])
@@ -13,6 +17,7 @@ router = APIRouter(prefix="/comments", tags=["Comments"])
 @router.post("/", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
 async def create_comment(
     comment_in: CommentCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> CommentResponse:
     article = await db.get(Article, comment_in.article_id)
@@ -22,6 +27,7 @@ async def create_comment(
     comment = Comment(
         text=comment_in.text,
         article_id=comment_in.article_id,
+        user_id=current_user.id,
     )
 
     db.add(comment)
@@ -54,11 +60,15 @@ async def get_comment(
 async def update_comment(
     comment_id: int,
     comment_in: CommentCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> CommentResponse:
     comment = await db.get(Comment, comment_id)
     if comment is None:
         raise HTTPException(status_code=404, detail="Comment not found")
+
+    if comment.user_id != current_user.id and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Not enough permissions")
 
     comment.text = comment_in.text
     comment.article_id = comment_in.article_id
@@ -71,11 +81,15 @@ async def update_comment(
 @router.delete("/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_comment(
     comment_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> None:
     comment = await db.get(Comment, comment_id)
     if comment is None:
         raise HTTPException(status_code=404, detail="Comment not found")
+
+    if comment.user_id != current_user.id and not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Not enough permissions")
 
     await db.delete(comment)
     await db.commit()
