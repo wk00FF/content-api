@@ -1,7 +1,8 @@
 # 🚀 Деплой Content API через Docker
 
 > Образ `wk00ff/content-api:latest` лежит на Docker Hub.
-> Документ описывает, как развернуть проект на другой машине.
+> Документ описывает базовый деплой. Актуальная версия API и переменные окружения — в README.
+> Для продакшна добавь Redis (сервис redis в docker-compose.deploy.yml) и задай SECRET_KEY, ADMIN_EMAIL, ADMIN_PASSWORD, REDIS_URL.
 
 ---
 
@@ -39,6 +40,17 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: content_api_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   app:
     image: wk00ff/content-api:latest
     container_name: content_api_app
@@ -49,8 +61,14 @@ services:
       APP_NAME: Content API
       DEBUG: "false"
       API_V1_PREFIX: /api/v1
+      SECRET_KEY: ${SECRET_KEY}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
 
@@ -76,9 +94,13 @@ DATABASE_URL=postgresql+asyncpg://admin:secret@db:5432/content_db
 APP_NAME=Content API
 DEBUG=false
 API_V1_PREFIX=/api/v1
+SECRET_KEY=change-me-in-production
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=change-me-admin-password
+REDIS_URL=redis://redis:6379/0
 ```
 
-Если используешь `.env` — в compose подставляй через `${POSTGRES_USER}` и т.д. Для учебного проекта можно захардкодить прямо в yaml, проще.
+Если используешь `.env` — в compose подставляй через `${SECRET_KEY}` и т.д. Для учебного проекта можно захардкодить прямо в yaml, проще.
 
 ---
 
@@ -110,6 +132,7 @@ docker compose -f docker-compose.deploy.yml up -d
 Docker сам:
 - скачает `wk00ff/content-api:latest` с Hub'а,
 - скачает `postgres:15-alpine`,
+- скачает `redis:7-alpine`,
 - создаст сеть и volume `pgdata`,
 - запустит контейнеры.
 
@@ -209,4 +232,5 @@ Managed PaaS. Пушишь код в GitHub, сервис сам собирае�
 - [ ] `DATABASE_URL` указывает на хост `db`, не `localhost`
 - [ ] На целевой машине стоит Docker Engine + compose v2
 - [ ] Порт 8000 открыт в firewall (если продакшн-сервер)
-```
+- [ ] Заданы `SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `REDIS_URL`
+- [ ] Сервис `redis` добавлен в `docker-compose.deploy.yml`
