@@ -10,6 +10,7 @@ from app.dependencies import get_current_user
 from app.main import app
 from app.models.base import Base
 from app.models.user import User
+from app.security import create_access_token, hash_password
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -46,6 +47,26 @@ async def test_session():
             await session.execute(table.delete())
         await session.commit()
         await session.close()
+
+
+@pytest.fixture
+async def admin_user(test_session: AsyncSession) -> User:
+    admin = User(
+        email="admin@example.com",
+        name="Admin",
+        hashed_password=hash_password("admin12345"),
+        is_active=True,
+        is_superuser=True,
+    )
+    test_session.add(admin)
+    await test_session.commit()
+    await test_session.refresh(admin)
+    return admin
+
+
+@pytest.fixture
+async def admin_token(admin_user: User) -> str:
+    return create_access_token(admin_user.id)
 
 
 @pytest.fixture

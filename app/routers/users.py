@@ -1,0 +1,101 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import select
+
+from app.dependencies import DbSession, get_current_superuser, get_current_user
+from app.models.user import User
+from app.schemas.auth import ChangePasswordRequest
+from app.schemas.user import UserResponse, UserUpdate
+from app.security import hash_password, verify_password
+
+router = APIRouter(prefix="/users", tags=["Users"])
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_me(current_user: Annotated[User, Depends(get_current_user)]) -> UserResponse:
+    return UserResponse.model_validate(current_user)
+
+
+@router.put("/me", response_model=UserResponse)
+async def update_me(
+    payload: UserUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: DbSession,
+) -> UserResponse:
+    if payload.email is not None:
+        result = await db.execute(select(User).where(User.email == payload.email))
+        existing = result.scalar_one_or_none()
+        if existing is not None and existing.id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email already registered",
+            )
+        current_user.email = payload.email
+
+    if payload.name is not None:
+        current_user.name = payload.name
+
+    await db.commit()
+    await db.refresh(current_user)
+    return UserResponse.model_validate(current_user)
+
+
+@router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+async def update_password(
+    payload: ChangePasswordRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: DbSession,
+) -> Response:
+    if not verify_password(payload.old_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Old password is incorrect",
+        )
+
+    current_user.hashed_password = hash_password(payload.new_password)
+    await db.commit()
+    await db.refresh(current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/", response_model=list[UserResponse])
+async def list_users(
+    current_user: Annotated[User, Depends(get_current_superuser)],
+    db: DbSession,
+) -> list[UserResponse]:
+    result = await db.execute(select(User).order_by(User.id))
+    users = result.scalars().all()
+    return [UserResponse.model_validate(user) for user in users]
+
+
+@router.get("/{user_id}", response_model=UserResponse)
+async def get_user(
+    user_id: int,
+    current_user: Annotated[User, Depends(get_current_superuser)],
+    db: DbSession,
+) -> UserResponse:
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return UserResponse.model_validate(user)
+
+
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_user(
+    user_id: int,
+    current_user: Annotated[User, Depends(get_current_superuser)],
+    db: DbSession,
+) -> Response:
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot delete yourself",
+        )
+
+    await db.delete(user)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,21 +1,36 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
+from app.database import AsyncSessionLocal, engine
 from app.routers.articles import router
 from app.routers.auth import router as auth_router
 from app.routers.categories import router as categories_router
 from app.routers.comments import router as comments_router
 from app.routers.tags import router as tags_router
+from app.routers.users import router as users_router
+from app.startup import create_admin_if_not_exists
 
-app = FastAPI(title=settings.app_name)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with AsyncSessionLocal() as db:
+        await create_admin_if_not_exists(db)
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 app.include_router(auth_router, prefix=settings.api_v1_prefix)
 app.include_router(router, prefix=settings.api_v1_prefix)
 app.include_router(categories_router, prefix=settings.api_v1_prefix)
 app.include_router(tags_router, prefix=settings.api_v1_prefix)
 app.include_router(comments_router, prefix=settings.api_v1_prefix)
+app.include_router(users_router, prefix=settings.api_v1_prefix)
 
 
 @app.exception_handler(IntegrityError)

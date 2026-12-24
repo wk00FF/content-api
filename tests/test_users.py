@@ -1,0 +1,284 @@
+import pytest
+from httpx import AsyncClient
+
+
+async def _register(client: AsyncClient, email: str, password: str = "secret123") -> dict:
+    response = await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "name": "Test User", "password": password},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _login(client: AsyncClient, email: str, password: str = "secret123") -> dict:
+    response = await client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": password},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _auth_headers(tokens: dict) -> dict[str, str]:
+    return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+async def test_get_me_without_token_returns_401(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/users/me")
+
+    assert response.status_code == 401
+
+
+async def test_get_me_with_token_returns_current_user(client: AsyncClient) -> None:
+    await _register(client, "me@example.com")
+    tokens = await _login(client, "me@example.com")
+
+    response = await client.get("/api/v1/users/me", headers=_auth_headers(tokens))
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["email"] == "me@example.com"
+    assert data["name"] == "Test User"
+    assert data["is_active"] is True
+    assert data["is_superuser"] is False
+
+
+async def test_put_me_updates_name(client: AsyncClient) -> None:
+    await _register(client, "rename@example.com")
+    tokens = await _login(client, "rename@example.com")
+
+    response = await client.put(
+        "/api/v1/users/me",
+        json={"name": "New Name"},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["name"] == "New Name"
+    assert data["email"] == "rename@example.com"
+
+    after = await client.get("/api/v1/users/me", headers=_auth_headers(tokens))
+    assert after.status_code == 200
+    assert after.json()["name"] == "New Name"
+
+
+async def test_put_me_with_empty_body_returns_current_user(client: AsyncClient) -> None:
+    await _register(client, "empty@example.com")
+    tokens = await _login(client, "empty@example.com")
+
+    response = await client.put("/api/v1/users/me", json={}, headers=_auth_headers(tokens))
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "empty@example.com"
+    assert response.json()["name"] == "Test User"
+
+
+async def test_put_me_with_taken_email_returns_409(client: AsyncClient) -> None:
+    await _register(client, "taken@example.com")
+    await _register(client, "other@example.com")
+    tokens = await _login(client, "taken@example.com")
+
+    response = await client.put(
+        "/api/v1/users/me",
+        json={"email": "other@example.com"},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 409
+
+
+async def test_put_me_with_own_email_is_ok(client: AsyncClient) -> None:
+    await _register(client, "same@example.com")
+    tokens = await _login(client, "same@example.com")
+
+    response = await client.put(
+        "/api/v1/users/me",
+        json={"email": "same@example.com"},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "same@example.com"
+
+
+async def test_post_me_password_with_correct_old_password(client: AsyncClient) -> None:
+    await _register(client, "password@example.com")
+    tokens = await _login(client, "password@example.com")
+
+    response = await client.post(
+        "/api/v1/users/me/password",
+        json={"old_password": "secret123", "new_password": "newsecret123"},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 204
+
+    new_tokens = await _login(client, "password@example.com", "newsecret123")
+    assert new_tokens["access_token"]
+
+    old_login = await client.post(
+        "/api/v1/auth/login",
+        data={"username": "password@example.com", "password": "secret123"},
+    )
+    assert old_login.status_code == 401
+
+
+async def test_post_me_password_with_wrong_old_password_returns_400(client: AsyncClient) -> None:
+    await _register(client, "wrongold@example.com")
+    tokens = await _login(client, "wrongold@example.com")
+
+    response = await client.post(
+        "/api/v1/users/me/password",
+        json={"old_password": "wrongpass", "new_password": "newsecret123"},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"old_password": "secret123"}, {"new_password": "newsecret123"}],
+)
+async def test_post_me_password_missing_field_returns_422(
+    client: AsyncClient, payload: dict
+) -> None:
+    await _register(client, "missing@example.com")
+    tokens = await _login(client, "missing@example.com")
+
+    response = await client.post(
+        "/api/v1/users/me/password",
+        json=payload,
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 422
+
+
+async def test_list_users_without_token_returns_401(client: AsyncClient) -> None:
+    response = await client.get("/api/v1/users/")
+
+    assert response.status_code == 401
+
+
+async def test_list_users_with_regular_user_returns_403(
+    client: AsyncClient, admin_token: str
+) -> None:
+    await _register(client, "regular@example.com")
+    tokens = await _login(client, "regular@example.com")
+
+    response = await client.get(
+        "/api/v1/users/", headers=_auth_headers(tokens)
+    )
+
+    assert response.status_code == 403
+
+
+async def test_list_users_with_admin_returns_all_users(
+    client: AsyncClient, admin_token: str
+) -> None:
+    await _register(client, "listed@example.com")
+
+    response = await client.get(
+        "/api/v1/users/", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+
+    assert response.status_code == 200
+    emails = [user["email"] for user in response.json()]
+    assert "admin@example.com" in emails
+    assert "listed@example.com" in emails
+
+
+async def test_get_user_by_id_with_admin_returns_user(
+    client: AsyncClient, admin_token: str
+) -> None:
+    created = await _register(client, "target@example.com")
+
+    response = await client.get(
+        f"/api/v1/users/{created['id']}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "target@example.com"
+
+
+async def test_get_user_by_id_with_regular_user_returns_403(
+    client: AsyncClient, admin_token: str
+) -> None:
+    await _register(client, "target@example.com")
+    tokens = await _login(client, "target@example.com")
+
+    response = await client.get(
+        "/api/v1/users/1", headers=_auth_headers(tokens)
+    )
+
+    assert response.status_code == 403
+
+
+async def test_get_user_by_id_with_admin_returns_404(
+    client: AsyncClient, admin_token: str
+) -> None:
+    response = await client.get(
+        "/api/v1/users/999999",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == 404
+
+
+async def test_delete_user_by_admin_returns_204(
+    client: AsyncClient, admin_token: str
+) -> None:
+    created = await _register(client, "delete-me@example.com")
+
+    response = await client.delete(
+        f"/api/v1/users/{created['id']}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == 204
+
+    after = await client.get(
+        f"/api/v1/users/{created['id']}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert after.status_code == 404
+
+
+async def test_delete_self_by_admin_returns_403(
+    client: AsyncClient, admin_user, admin_token: str
+) -> None:
+    response = await client.delete(
+        f"/api/v1/users/{admin_user.id}",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == 403
+
+
+async def test_delete_user_by_regular_user_returns_403(
+    client: AsyncClient, admin_token: str
+) -> None:
+    created = await _register(client, "delete-regular@example.com")
+    tokens = await _login(client, "delete-regular@example.com")
+
+    response = await client.delete(
+        f"/api/v1/users/{created['id']}",
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 403
+
+
+async def test_delete_nonexistent_user_by_admin_returns_404(
+    client: AsyncClient, admin_token: str
+) -> None:
+    response = await client.delete(
+        "/api/v1/users/999999",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == 404
