@@ -1,12 +1,15 @@
 import pytest
+from fastapi import APIRouter, Depends
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.database import get_db
+from app.dependencies import get_current_user
 from app.main import app
 from app.models.base import Base
+from app.models.user import User
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -55,7 +58,19 @@ async def client(test_session):
             raise
 
     app.dependency_overrides[get_db] = override_get_db
+
+    test_router = APIRouter(prefix="/auth", tags=["Test"])
+
+    @test_router.get("/me")
+    async def read_current_user(
+        current_user: User = Depends(get_current_user),  # noqa: B008
+    ) -> dict:
+        return {"id": current_user.id, "email": current_user.email}
+
+    app.include_router(test_router, prefix="/api/v1")
+
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
+
     app.dependency_overrides.clear()
