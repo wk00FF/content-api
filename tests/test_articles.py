@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from httpx import AsyncClient
 
@@ -272,3 +274,294 @@ async def test_articles_pagination(client):
     # limit=101 -> 422
     r = await client.get("/api/v1/articles/?limit=101")
     assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_filter_by_category_id(
+    client: AsyncClient, admin_token: str, regular_token: str
+) -> None:
+    headers_admin = {"Authorization": f"Bearer {admin_token}"}
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    # создаём 2 категории
+    r1 = await client.post(
+        "/api/v1/categories/", json={"name": "Tech"}, headers=headers_admin
+    )
+    assert r1.status_code == 201
+    cat_a_id = r1.json()["id"]
+
+    r2 = await client.post(
+        "/api/v1/categories/", json={"name": "Science"}, headers=headers_admin
+    )
+    assert r2.status_code == 201
+    cat_b_id = r2.json()["id"]
+
+    # статья в категории A
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Tech article", "content": "tech", "category_id": cat_a_id},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # статья в категории B
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Science article", "content": "science", "category_id": cat_b_id},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # фильтр по категории A
+    r = await client.get(
+        f"/api/v1/articles/?category_id={cat_a_id}", headers=headers_user
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["category"]["id"] == cat_a_id
+
+
+@pytest.mark.asyncio
+async def test_filter_by_user_id(
+    client: AsyncClient, regular_token: str
+) -> None:
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    # регистрируем второго пользователя
+    await _register(client, "user2@example.com")
+    tokens2 = await _login(client, "user2@example.com")
+    headers_user2 = _auth_headers(tokens2)
+
+    # статья от первого пользователя
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Article by user1", "content": "c1"},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+    user1_id = r.json()["user"]["id"]
+
+    # статья от второго пользователя
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Article by user2", "content": "c2"},
+        headers=headers_user2,
+    )
+    assert r.status_code == 201
+    user2_id = r.json()["user"]["id"]
+
+    # фильтр по user1
+    r = await client.get(
+        f"/api/v1/articles/?user_id={user1_id}", headers=headers_user
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 1
+    assert data["items"][0]["user"]["id"] == user1_id
+
+    # фильтр по user2
+    r = await client.get(
+        f"/api/v1/articles/?user_id={user2_id}", headers=headers_user
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 1
+    assert data["items"][0]["user"]["id"] == user2_id
+
+
+@pytest.mark.asyncio
+async def test_filter_by_tag_id(
+    client: AsyncClient, admin_token: str, regular_token: str
+) -> None:
+    headers_admin = {"Authorization": f"Bearer {admin_token}"}
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    # создаём 2 тега
+    r1 = await client.post(
+        "/api/v1/tags/", json={"name": "Python"}, headers=headers_admin
+    )
+    assert r1.status_code == 201
+    tag_a_id = r1.json()["id"]
+
+    r2 = await client.post(
+        "/api/v1/tags/", json={"name": "Rust"}, headers=headers_admin
+    )
+    assert r2.status_code == 201
+    tag_b_id = r2.json()["id"]
+
+    # статья с тегом A
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Python article", "content": "python", "tag_ids": [tag_a_id]},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # статья с тегом B
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Rust article", "content": "rust", "tag_ids": [tag_b_id]},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # фильтр по тегу A
+    r = await client.get(
+        f"/api/v1/articles/?tag_id={tag_a_id}", headers=headers_user
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["tags"][0]["id"] == tag_a_id
+
+
+@pytest.mark.asyncio
+async def test_search_filter(
+    client: AsyncClient, regular_token: str
+) -> None:
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    # статья с "Python" в title
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Python basics", "content": "intro"},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # статья с "Python" в content
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Intro", "content": "Learning Python"},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # статья без Python
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Rust", "content": "safe"},
+        headers=headers_user,
+    )
+    assert r.status_code == 201
+
+    # search="Python" -> 2 статьи
+    r = await client.get("/api/v1/articles/?search=Python", headers=headers_user)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 2
+    assert len(data["items"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_sort_by_title_asc(
+    client: AsyncClient, regular_token: str
+) -> None:
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    await client.post(
+        "/api/v1/articles/",
+        json={"title": "Zebra", "content": "z"},
+        headers=headers_user,
+    )
+    await client.post(
+        "/api/v1/articles/",
+        json={"title": "Alpha", "content": "a"},
+        headers=headers_user,
+    )
+    await client.post(
+        "/api/v1/articles/",
+        json={"title": "Middle", "content": "m"},
+        headers=headers_user,
+    )
+
+    r = await client.get(
+        "/api/v1/articles/?sort_by=title&order=asc", headers=headers_user
+    )
+    assert r.status_code == 200
+    data = r.json()
+    titles = [item["title"] for item in data["items"]]
+    assert titles == sorted(titles)
+
+
+@pytest.mark.asyncio
+async def test_sort_by_created_at_desc_default(
+    client: AsyncClient, regular_token: str
+) -> None:
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    await client.post(
+        "/api/v1/articles/",
+        json={"title": "Old", "content": "o"},
+        headers=headers_user,
+    )
+    await asyncio.sleep(2)
+    await client.post(
+        "/api/v1/articles/",
+        json={"title": "New", "content": "n"},
+        headers=headers_user,
+    )
+
+    r = await client.get("/api/v1/articles/", headers=headers_user)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["items"][0]["title"] == "New"
+    assert data["items"][1]["title"] == "Old"
+
+
+@pytest.mark.asyncio
+async def test_combined_category_search_sort(
+    client: AsyncClient, admin_token: str, regular_token: str
+) -> None:
+    headers_admin = {"Authorization": f"Bearer {admin_token}"}
+    headers_user = {"Authorization": f"Bearer {regular_token}"}
+
+    # категория
+    r = await client.post(
+        "/api/v1/categories/", json={"name": "Tech"}, headers=headers_admin
+    )
+    assert r.status_code == 201
+    cat_id = r.json()["id"]
+
+    # статья в категории Tech с Python в title
+    await client.post(
+        "/api/v1/articles/",
+        json={
+            "title": "Python in Tech",
+            "content": "tech content",
+            "category_id": cat_id,
+        },
+        headers=headers_user,
+    )
+
+    # статья в категории Tech без Python
+    await client.post(
+        "/api/v1/articles/",
+        json={
+            "title": "Rust in Tech",
+            "content": "tech content",
+            "category_id": cat_id,
+        },
+        headers=headers_user,
+    )
+
+    # статья не в категории Tech с Python
+    await client.post(
+        "/api/v1/articles/",
+        json={"title": "Python elsewhere", "content": "other"},
+        headers=headers_user,
+    )
+
+    # комбинация: category_id + search + sort
+    r = await client.get(
+        f"/api/v1/articles/?category_id={cat_id}&search=Python&sort_by=title&order=asc",
+        headers=headers_user,
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["title"] == "Python in Tech"

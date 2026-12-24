@@ -1,9 +1,9 @@
 ﻿from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -71,13 +71,39 @@ async def create_article(
 async def list_articles(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    category_id: int | None = Query(None),
+    user_id: int | None = Query(None),
+    tag_id: int | None = Query(None),
+    search: str | None = Query(None, min_length=1),
+    sort_by: Literal["created_at", "updated_at", "title"] = Query("created_at"),
+    order: Literal["asc", "desc"] = Query("desc"),
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Page[ArticleResponse]:
-    count_result = await db.execute(select(func.count()).select_from(Article))
-    total = count_result.scalar_one()
+    filters = []
+    if category_id is not None:
+        filters.append(Article.category_id == category_id)
+    if user_id is not None:
+        filters.append(Article.user_id == user_id)
+    if tag_id is not None:
+        filters.append(Article.tags.any(Tag.id == tag_id))
+    if search is not None:
+        filters.append(
+            or_(
+                Article.title.ilike(f"%{search}%"),
+                Article.content.ilike(f"%{search}%"),
+            )
+        )
+
+    count_stmt = select(func.count()).select_from(Article).where(*filters)
+    total = (await db.execute(count_stmt)).scalar_one()
+
+    sort_column = getattr(Article, sort_by)
+    sort_expr = sort_column.asc() if order == "asc" else sort_column.desc()
 
     result = await db.execute(
         select(Article)
+        .where(*filters)
+        .order_by(sort_expr)
         .options(
             selectinload(Article.category),
             selectinload(Article.user),
