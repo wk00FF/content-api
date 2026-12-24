@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +25,13 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 7
     admin_email: str | None = None
     admin_password: str | None = None
+    cors_origins: list[str] = ["*"]
+
+    @model_validator(mode="after")
+    def _validate_production_secret(self) -> "Settings":
+        if self.environment == "production" and self.secret_key == "change-me-in-production":
+            raise ValueError("SECRET_KEY must be changed in production")
+        return self
 
 
 @lru_cache
