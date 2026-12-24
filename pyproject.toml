@@ -3,6 +3,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "-v --cov=app --cov-report=term-missing"
 pythonpath = ["."]
+filterwarnings = ["ignore::DeprecationWarning:pytest_asyncio"]
 
 [tool.ruff]
 line-length = 100

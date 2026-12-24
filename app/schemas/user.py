@@ -12,7 +12,7 @@ class UserCreate(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: str
-    name: str | None = None
+    name: str
     is_active: bool
     is_superuser: bool
     created_at: datetime

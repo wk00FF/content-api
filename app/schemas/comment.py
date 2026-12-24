@@ -12,6 +12,7 @@ class CommentResponse(BaseModel):
     id: int
     text: str
     article_id: int
+    user_id: int | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
