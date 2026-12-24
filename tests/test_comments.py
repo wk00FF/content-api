@@ -54,7 +54,9 @@ async def test_comment_crud(client: AsyncClient) -> None:
     # GET is public
     response = await client.get("/api/v1/comments/")
     assert response.status_code == 200
-    assert len(response.json()) == 1
+    data = response.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
 
     response = await client.get(f"/api/v1/comments/{comment_id}")
     assert response.status_code == 200
@@ -110,7 +112,7 @@ async def test_comment_requires_auth_for_write(client: AsyncClient) -> None:
 async def test_comment_isolation(client: AsyncClient) -> None:
     response = await client.get("/api/v1/comments/")
     assert response.status_code == 200
-    assert response.json() == []
+    assert response.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
 
 
 @pytest.mark.asyncio
@@ -186,3 +188,69 @@ async def test_comment_superuser_can_update_and_delete(
         headers=admin_headers,
     )
     assert response.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_comments_pagination_and_filter(client: AsyncClient) -> None:
+    await _register(client, "comment-pag@example.com")
+    tokens = await _login(client, "comment-pag@example.com")
+    headers = _auth_headers(tokens)
+
+    # create 2 articles
+    aid1 = await _create_article(client, headers, "Article 1")
+    aid2 = await _create_article(client, headers, "Article 2")
+
+    # create comments: 2 for article 1, 1 for article 2
+    for i in range(2):
+        await client.post(
+            "/api/v1/comments/",
+            json={"text": f"c1-{i}", "article_id": aid1},
+            headers=headers,
+        )
+    await client.post(
+        "/api/v1/comments/",
+        json={"text": "c2-0", "article_id": aid2},
+        headers=headers,
+    )
+
+    # empty offset/limit defaults
+    r = await client.get("/api/v1/comments/")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 3
+    assert data["limit"] == 20
+    assert data["offset"] == 0
+    assert len(data["items"]) == 3
+
+    # limit=1 -> items=1
+    r = await client.get("/api/v1/comments/?limit=1")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 3
+    assert data["limit"] == 1
+    assert len(data["items"]) == 1
+
+    # filter by article_id=aid1 -> 2 items
+    r = await client.get(f"/api/v1/comments/?article_id={aid1}")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 2
+    assert len(data["items"]) == 2
+    for item in data["items"]:
+        assert item["article_id"] == aid1
+
+    # filter by article_id=aid2 -> 1 item
+    r = await client.get(f"/api/v1/comments/?article_id={aid2}")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["article_id"] == aid2
+
+    # limit=0 -> 422
+    r = await client.get("/api/v1/comments/?limit=0")
+    assert r.status_code == 422
+
+    # limit=101 -> 422
+    r = await client.get("/api/v1/comments/?limit=101")
+    assert r.status_code == 422

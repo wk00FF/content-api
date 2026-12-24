@@ -186,9 +186,51 @@ async def test_list_users_with_admin_returns_all_users(
     )
 
     assert response.status_code == 200
-    emails = [user["email"] for user in response.json()]
+    data = response.json()
+    emails = [user["email"] for user in data["items"]]
     assert "admin@example.com" in emails
     assert "listed@example.com" in emails
+
+
+@pytest.mark.asyncio
+async def test_users_pagination(client: AsyncClient, admin_token: str) -> None:
+    # register 3 users
+    for i in range(3):
+        await _register(client, f"user-pag-{i}@example.com")
+
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    # empty offset/limit defaults
+    r = await client.get("/api/v1/users/", headers=admin_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["limit"] == 20
+    assert data["offset"] == 0
+    assert data["total"] >= 4  # admin + 3 registered
+    assert len(data["items"]) == data["total"]
+
+    # limit=2 -> items=2
+    r = await client.get("/api/v1/users/?limit=2", headers=admin_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["limit"] == 2
+    assert data["offset"] == 0
+    assert len(data["items"]) == 2
+
+    # offset=2 -> items=total-2
+    r = await client.get("/api/v1/users/?offset=2", headers=admin_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["offset"] == 2
+    assert len(data["items"]) == data["total"] - 2
+
+    # limit=0 -> 422
+    r = await client.get("/api/v1/users/?limit=0", headers=admin_headers)
+    assert r.status_code == 422
+
+    # limit=101 -> 422
+    r = await client.get("/api/v1/users/?limit=101", headers=admin_headers)
+    assert r.status_code == 422
 
 
 async def test_get_user_by_id_with_admin_returns_user(

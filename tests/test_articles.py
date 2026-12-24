@@ -9,7 +9,7 @@ async def test_article_crud(client):
     # empty list
     r = await client.get("/api/v1/articles/")
     assert r.status_code == 200
-    assert r.json() == []
+    assert r.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
 
     # create without token -> 401
     r = await client.post(
@@ -122,7 +122,7 @@ async def test_article_crud(client):
 async def test_article_isolation(client):
     r = await client.get("/api/v1/articles/")
     assert r.status_code == 200
-    assert r.json() == []
+    assert r.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
 
 
 @pytest.mark.asyncio
@@ -225,3 +225,50 @@ async def test_article_superuser_can_update_and_delete(
         headers=_auth_headers({"access_token": admin_token}),
     )
     assert r.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_articles_pagination(client):
+    await _register(client, "pag@example.com")
+    tokens = await _login(client, "pag@example.com")
+    headers = _auth_headers(tokens)
+
+    # empty list
+    r = await client.get("/api/v1/articles/")
+    assert r.status_code == 200
+    assert r.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
+
+    # create 3 articles
+    for i in range(3):
+        r = await client.post(
+            "/api/v1/articles/",
+            json={"title": f"Article {i}", "content": f"content {i}"},
+            headers=headers,
+        )
+        assert r.status_code == 201
+
+    # total=3, limit=2 -> items=2
+    r = await client.get("/api/v1/articles/?limit=2")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 3
+    assert data["limit"] == 2
+    assert data["offset"] == 0
+    assert len(data["items"]) == 2
+
+    # offset=2 -> items=1
+    r = await client.get("/api/v1/articles/?offset=2")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 3
+    assert data["limit"] == 20
+    assert data["offset"] == 2
+    assert len(data["items"]) == 1
+
+    # limit=0 -> 422
+    r = await client.get("/api/v1/articles/?limit=0")
+    assert r.status_code == 422
+
+    # limit=101 -> 422
+    r = await client.get("/api/v1/articles/?limit=101")
+    assert r.status_code == 422

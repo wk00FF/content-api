@@ -2,8 +2,8 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -11,6 +11,7 @@ from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import Article, Category, Tag, User
 from app.schemas.article import ArticleCreate, ArticleResponse
+from app.schemas.pagination import Page
 from app.utils.slug import generate_unique_slug
 
 router = APIRouter(prefix="/articles", tags=["Articles"])
@@ -66,20 +67,33 @@ async def create_article(
     return ArticleResponse.model_validate(article)
 
 
-@router.get("/", response_model=list[ArticleResponse])
+@router.get("/", response_model=Page[ArticleResponse])
 async def list_articles(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> list[ArticleResponse]:
+) -> Page[ArticleResponse]:
+    count_result = await db.execute(select(func.count()).select_from(Article))
+    total = count_result.scalar_one()
+
     result = await db.execute(
-        select(Article).options(
+        select(Article)
+        .options(
             selectinload(Article.category),
             selectinload(Article.user),
             selectinload(Article.tags),
             selectinload(Article.comments),
         )
+        .limit(limit)
+        .offset(offset)
     )
     articles = result.scalars().all()
-    return [ArticleResponse.model_validate(a) for a in articles]
+    return Page[ArticleResponse](
+        items=[ArticleResponse.model_validate(a) for a in articles],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{article_id}", response_model=ArticleResponse)

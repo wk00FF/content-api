@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import Article, Comment, User
 from app.schemas.comment import CommentCreate, CommentResponse
+from app.schemas.pagination import Page
 
 router = APIRouter(prefix="/comments", tags=["Comments"])
 
@@ -36,13 +37,32 @@ async def create_comment(
     return CommentResponse.model_validate(comment)
 
 
-@router.get("/", response_model=list[CommentResponse])
+@router.get("/", response_model=Page[CommentResponse])
 async def list_comments(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    article_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),  # noqa: B008
-) -> list[CommentResponse]:
-    result = await db.execute(select(Comment))
+) -> Page[CommentResponse]:
+    stmt = select(Comment)
+    if article_id is not None:
+        stmt = stmt.where(Comment.article_id == article_id)
+
+    count_stmt = select(func.count()).select_from(Comment)
+    if article_id is not None:
+        count_stmt = count_stmt.where(Comment.article_id == article_id)
+
+    count_result = await db.execute(count_stmt)
+    total = count_result.scalar_one()
+
+    result = await db.execute(stmt.limit(limit).offset(offset))
     comments = result.scalars().all()
-    return [CommentResponse.model_validate(comment) for comment in comments]
+    return Page[CommentResponse](
+        items=[CommentResponse.model_validate(c) for c in comments],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{comment_id}", response_model=CommentResponse)

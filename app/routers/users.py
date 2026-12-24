@@ -1,11 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, select
 
 from app.dependencies import DbSession, get_current_superuser, get_current_user
 from app.models.user import User
 from app.schemas.auth import ChangePasswordRequest
+from app.schemas.pagination import Page
 from app.schemas.user import UserResponse, UserUpdate
 from app.security import hash_password, verify_password
 
@@ -59,14 +60,24 @@ async def update_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/", response_model=list[UserResponse])
+@router.get("/", response_model=Page[UserResponse])
 async def list_users(
     current_user: Annotated[User, Depends(get_current_superuser)],
     db: DbSession,
-) -> list[UserResponse]:
-    result = await db.execute(select(User).order_by(User.id))
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> Page[UserResponse]:
+    count_result = await db.execute(select(func.count()).select_from(User))
+    total = count_result.scalar_one()
+
+    result = await db.execute(select(User).order_by(User.id).limit(limit).offset(offset))
     users = result.scalars().all()
-    return [UserResponse.model_validate(user) for user in users]
+    return Page[UserResponse](
+        items=[UserResponse.model_validate(u) for u in users],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{user_id}", response_model=UserResponse)
