@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.dependencies import get_current_superuser
+from app.events import publish_event
 from app.models import Category, User
 from app.schemas.category import CategoryCreate, CategoryResponse
 from app.utils.slug import generate_unique_slug
@@ -30,6 +31,16 @@ async def create_category(
     db.add(category)
     await db.commit()
     await db.refresh(category)
+    await publish_event(
+        "categories",
+        "category_created",
+        {
+            "id": category.id,
+            "name": category.name,
+            "slug": category.slug,
+            "created_at": category.created_at.isoformat(),
+        },
+    )
     return CategoryResponse.model_validate(category)
 
 
@@ -71,6 +82,16 @@ async def update_category(
 
     await db.commit()
     await db.refresh(category)
+    await publish_event(
+        "categories",
+        "category_updated",
+        {
+            "id": category.id,
+            "name": category.name,
+            "slug": category.slug,
+            "created_at": category.created_at.isoformat(),
+        },
+    )
     return CategoryResponse.model_validate(category)
 
 
@@ -86,3 +107,4 @@ async def delete_category(
 
     await db.delete(category)
     await db.commit()
+    await publish_event("categories", "category_deleted", {"id": category_id})

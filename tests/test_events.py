@@ -1,0 +1,224 @@
+import asyncio
+import json
+
+import pytest
+from httpx import AsyncClient
+
+from app import cache
+from app.events import publish_event
+
+
+async def _get_pubsub_event(pubsub, timeout: float = 5.0) -> dict | None:
+    """Получить следующее событие pmessage из pubsub, пропуская подтверждения подписки."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_event_loop().time()
+        if remaining <= 0:
+            return None
+        try:
+            message = await asyncio.wait_for(
+                pubsub.get_message(timeout=remaining), timeout=remaining
+            )
+        except TimeoutError:
+            return None
+        if message is None:
+            continue
+        if message["type"] == "pmessage":
+            data = message["data"]
+            if isinstance(data, (bytes, bytearray)):
+                data = data.decode()
+            return json.loads(data)
+        # пропускаем psubscribe, subscribe и прочие служебные сообщения
+
+
+@pytest.mark.asyncio
+async def test_publish_event_puts_message_in_redis(client: AsyncClient) -> None:
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe("ws:test")
+
+    await publish_event("test", "ping", {"a": 1})
+
+    event = await _get_pubsub_event(pubsub)
+    assert event is not None
+    assert event["type"] == "ping"
+    assert event["data"] == {"a": 1}
+    assert "event_id" in event
+    assert "ts" in event
+
+
+@pytest.mark.asyncio
+async def test_article_created_publishes(client: AsyncClient, regular_token: str) -> None:
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe("ws:articles")
+
+    headers = {"Authorization": f"Bearer {regular_token}"}
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Hello", "content": "world"},
+        headers=headers,
+    )
+    assert r.status_code == 201
+
+    event = await _get_pubsub_event(pubsub)
+    assert event is not None
+    assert event["type"] == "article_created"
+    assert event["data"]["title"] == "Hello"
+
+
+@pytest.mark.asyncio
+async def test_comment_created_publishes(
+    client: AsyncClient, regular_token: str, regular_user
+) -> None:
+    # создаём статью
+    headers = {"Authorization": f"Bearer {regular_token}"}
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Article for comment", "content": "body"},
+        headers=headers,
+    )
+    assert r.status_code == 201
+    article_id = r.json()["id"]
+
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe(f"ws:article:{article_id}")
+
+    r = await client.post(
+        "/api/v1/comments/",
+        json={"text": "Nice article!", "article_id": article_id},
+        headers=headers,
+    )
+    assert r.status_code == 201
+
+    event = await _get_pubsub_event(pubsub)
+    assert event is not None
+    assert event["type"] == "comment_created"
+    assert event["data"]["text"] == "Nice article!"
+    assert event["data"]["article_id"] == article_id
+
+
+@pytest.mark.asyncio
+async def test_like_article_publishes(
+    client: AsyncClient, regular_token: str, regular_user
+) -> None:
+    headers = {"Authorization": f"Bearer {regular_token}"}
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Like me", "content": "body"},
+        headers=headers,
+    )
+    assert r.status_code == 201
+    article_id = r.json()["id"]
+
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe("ws:articles")
+    await pubsub.psubscribe(f"ws:article:{article_id}")
+
+    r = await client.post(
+        f"/api/v1/articles/{article_id}/like", headers=headers
+    )
+    assert r.status_code == 200
+
+    # проверяем оба канала
+    events = []
+    for _ in range(2):
+        event = await _get_pubsub_event(pubsub)
+        if event is not None:
+            events.append(event)
+
+    assert len(events) == 2
+    for event in events:
+        assert event["type"] == "like_added"
+        assert event["data"]["target_type"] == "article"
+        assert event["data"]["target_id"] == article_id
+
+
+@pytest.mark.asyncio
+async def test_like_comment_publishes(
+    client: AsyncClient, regular_token: str, regular_user
+) -> None:
+    headers = {"Authorization": f"Bearer {regular_token}"}
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Comment like", "content": "body"},
+        headers=headers,
+    )
+    assert r.status_code == 201
+    article_id = r.json()["id"]
+
+    r = await client.post(
+        "/api/v1/comments/",
+        json={"text": "Comment text", "article_id": article_id},
+        headers=headers,
+    )
+    assert r.status_code == 201
+    comment_id = r.json()["id"]
+
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe(f"ws:article:{article_id}")
+
+    r = await client.post(
+        f"/api/v1/comments/{comment_id}/like", headers=headers
+    )
+    assert r.status_code == 200
+
+    event = await _get_pubsub_event(pubsub)
+    assert event is not None
+    assert event["type"] == "like_added"
+    assert event["data"]["target_type"] == "comment"
+    assert event["data"]["target_id"] == comment_id
+
+
+@pytest.mark.asyncio
+async def test_user_created_publishes(client: AsyncClient) -> None:
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe("ws:users")
+
+    r = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "newuser@example.com", "name": "New User", "password": "secret123"},
+    )
+    assert r.status_code == 201
+
+    event = await _get_pubsub_event(pubsub)
+    assert event is not None
+    assert event["type"] == "user_created"
+    assert event["data"]["email"] == "newuser@example.com"
+
+
+@pytest.mark.asyncio
+async def test_category_created_publishes(
+    client: AsyncClient, admin_token: str
+) -> None:
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe("ws:categories")
+
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    r = await client.post(
+        "/api/v1/categories/",
+        json={"name": "New Category"},
+        headers=headers,
+    )
+    assert r.status_code == 201
+
+    event = await _get_pubsub_event(pubsub)
+    assert event is not None
+    assert event["type"] == "category_created"
+    assert event["data"]["name"] == "New Category"
+
+
+@pytest.mark.asyncio
+async def test_publish_event_survives_redis_failure(
+    client: AsyncClient, regular_token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def failing_publish(channel: str, message: str) -> None:
+        raise RuntimeError("Redis is down")
+
+    monkeypatch.setattr(cache.redis_client, "publish", failing_publish)
+
+    headers = {"Authorization": f"Bearer {regular_token}"}
+    r = await client.post(
+        "/api/v1/articles/",
+        json={"title": "Survive", "content": "body"},
+        headers=headers,
+    )
+    assert r.status_code == 201

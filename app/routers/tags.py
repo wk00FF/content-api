@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.dependencies import get_current_superuser
+from app.events import publish_event
 from app.models import Tag, User
 from app.schemas.tag import TagCreate, TagResponse
 from app.utils.slug import generate_unique_slug
@@ -30,6 +31,16 @@ async def create_tag(
     db.add(tag)
     await db.commit()
     await db.refresh(tag)
+    await publish_event(
+        "tags",
+        "tag_created",
+        {
+            "id": tag.id,
+            "name": tag.name,
+            "slug": tag.slug,
+            "created_at": tag.created_at.isoformat(),
+        },
+    )
     return TagResponse.model_validate(tag)
 
 
@@ -69,6 +80,16 @@ async def update_tag(
 
     await db.commit()
     await db.refresh(tag)
+    await publish_event(
+        "tags",
+        "tag_updated",
+        {
+            "id": tag.id,
+            "name": tag.name,
+            "slug": tag.slug,
+            "created_at": tag.created_at.isoformat(),
+        },
+    )
     return TagResponse.model_validate(tag)
 
 
@@ -84,3 +105,4 @@ async def delete_tag(
 
     await db.delete(tag)
     await db.commit()
+    await publish_event("tags", "tag_deleted", {"id": tag_id})

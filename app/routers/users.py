@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 
 from app.dependencies import DbSession, get_current_superuser, get_current_user
+from app.events import publish_event
 from app.models.user import User
 from app.schemas.auth import ChangePasswordRequest
 from app.schemas.pagination import Page
@@ -39,6 +40,18 @@ async def update_me(
 
     await db.commit()
     await db.refresh(current_user)
+    await publish_event(
+        "users",
+        "user_updated",
+        {
+            "id": current_user.id,
+            "email": current_user.email,
+            "name": current_user.name,
+            "is_active": current_user.is_active,
+            "is_superuser": current_user.is_superuser,
+            "created_at": current_user.created_at.isoformat(),
+        },
+    )
     return UserResponse.model_validate(current_user)
 
 
@@ -109,4 +122,5 @@ async def delete_user(
 
     await db.delete(user)
     await db.commit()
+    await publish_event("users", "user_deleted", {"id": user_id})
     return Response(status_code=status.HTTP_204_NO_CONTENT)

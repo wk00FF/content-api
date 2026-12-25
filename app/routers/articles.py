@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.cache import delete_cache, delete_pattern, get_cache, set_cache
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_user_optional
+from app.events import publish_event
 from app.models import Article, Category, Comment, Like, Tag, User
 from app.schemas.article import ArticleCreate, ArticleResponse
 from app.schemas.comment import CommentResponse
@@ -118,6 +119,22 @@ async def create_article(
     await delete_pattern("articles:list:*")
     article = await get_article_or_404(article.id, db)
     await _apply_like_counts(article, None, db)
+    await publish_event(
+        "articles",
+        "article_created",
+        {
+            "id": article.id,
+            "title": article.title,
+            "slug": article.slug,
+            "content": article.content,
+            "category_id": article.category_id,
+            "user_id": article.user_id,
+            "created_at": article.created_at.isoformat(),
+            "updated_at": article.updated_at.isoformat(),
+            "likes_count": 0,
+            "is_liked": False,
+        },
+    )
     return ArticleResponse.model_validate(article)
 
 
@@ -322,6 +339,14 @@ async def like_article(
 
     article = await get_article_or_404(article_id, db)
     await _apply_like_counts(article, current_user.id, db)
+    event_data = {
+        "target_type": "article",
+        "target_id": article_id,
+        "likes_count": len(article.likes),
+        "user_id": current_user.id,
+    }
+    await publish_event("articles", "like_added", event_data)
+    await publish_event(f"article:{article_id}", "like_added", event_data)
     return LikeResponse(
         likes_count=len(article.likes),
         is_liked=article.is_liked,
@@ -351,6 +376,14 @@ async def unlike_article(
 
     article = await get_article_or_404(article_id, db)
     await _apply_like_counts(article, current_user.id, db)
+    event_data = {
+        "target_type": "article",
+        "target_id": article_id,
+        "likes_count": len(article.likes),
+        "user_id": current_user.id,
+    }
+    await publish_event("articles", "like_removed", event_data)
+    await publish_event(f"article:{article_id}", "like_removed", event_data)
     return LikeResponse(
         likes_count=len(article.likes),
         is_liked=article.is_liked,
@@ -396,6 +429,20 @@ async def update_article(
     await delete_pattern("articles:list:*")
     article = await get_article_or_404(article.id, db)
     await _apply_like_counts(article, current_user.id, db)
+    event_data = {
+        "id": article.id,
+        "title": article.title,
+        "slug": article.slug,
+        "content": article.content,
+        "category_id": article.category_id,
+        "user_id": article.user_id,
+        "created_at": article.created_at.isoformat(),
+        "updated_at": article.updated_at.isoformat(),
+        "likes_count": article.likes_count,
+        "is_liked": article.is_liked,
+    }
+    await publish_event("articles", "article_updated", event_data)
+    await publish_event(f"article:{article.id}", "article_updated", event_data)
     return ArticleResponse.model_validate(article)
 
 
@@ -414,3 +461,5 @@ async def delete_article(
     await delete_pattern("articles:list:*")
     await db.delete(article)
     await db.commit()
+    await publish_event("articles", "article_deleted", {"id": article_id})
+    await publish_event(f"article:{article_id}", "article_deleted", {"id": article_id})

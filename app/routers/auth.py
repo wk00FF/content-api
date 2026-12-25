@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.events import publish_event
 from app.models.user import User
 from app.schemas.auth import RefreshRequest, Token
 from app.schemas.user import UserCreate, UserResponse
@@ -56,6 +57,18 @@ async def register(
     db.add(user)
     await db.commit()
     await db.refresh(user)
+    await publish_event(
+        "users",
+        "user_created",
+        {
+            "id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "is_active": user.is_active,
+            "is_superuser": user.is_superuser,
+            "created_at": user.created_at.isoformat(),
+        },
+    )
     return UserResponse.model_validate(user)
 
 

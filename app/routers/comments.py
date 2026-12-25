@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.cache import delete_cache, delete_pattern
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_user_optional
+from app.events import publish_event
 from app.models import Article, Comment, Like, User
 from app.schemas.comment import CommentCreate, CommentResponse, ReplyCreate
 from app.schemas.like import LikeResponse
@@ -104,6 +105,20 @@ async def create_comment(
     if fetched is None:
         raise HTTPException(status_code=404, detail="Comment not found")
     await _apply_like_counts(fetched, current_user.id, db)
+    event_data = {
+        "id": fetched.id,
+        "text": fetched.text,
+        "article_id": fetched.article_id,
+        "user_id": fetched.user_id,
+        "parent_id": fetched.parent_id,
+        "root_id": fetched.root_id,
+        "depth": fetched.depth,
+        "likes_count": 0,
+        "is_liked": False,
+        "created_at": fetched.created_at.isoformat(),
+        "updated_at": fetched.updated_at.isoformat(),
+    }
+    await publish_event(f"article:{fetched.article_id}", "comment_created", event_data)
     return CommentResponse.model_validate(fetched)
 
 
@@ -175,6 +190,20 @@ async def update_comment(
     )
     assert comment is not None
     await _apply_like_counts(comment, current_user.id, db)
+    event_data = {
+        "id": comment.id,
+        "text": comment.text,
+        "article_id": comment.article_id,
+        "user_id": comment.user_id,
+        "parent_id": comment.parent_id,
+        "root_id": comment.root_id,
+        "depth": comment.depth,
+        "likes_count": comment.likes_count,
+        "is_liked": comment.is_liked,
+        "created_at": comment.created_at.isoformat(),
+        "updated_at": comment.updated_at.isoformat(),
+    }
+    await publish_event(f"article:{comment.article_id}", "comment_updated", event_data)
     return CommentResponse.model_validate(comment)
 
 
@@ -201,6 +230,14 @@ async def like_comment(
 
     comment = await _get_comment_with_likes(comment_id, db)
     await _apply_like_counts(comment, current_user.id, db)
+    event_data = {
+        "target_type": "comment",
+        "target_id": comment_id,
+        "article_id": comment.article_id,
+        "likes_count": len(comment.likes),
+        "user_id": current_user.id,
+    }
+    await publish_event(f"article:{comment.article_id}", "like_added", event_data)
     return LikeResponse(
         likes_count=len(comment.likes),
         is_liked=comment.is_liked,
@@ -230,6 +267,14 @@ async def unlike_comment(
 
     comment = await _get_comment_with_likes(comment_id, db)
     await _apply_like_counts(comment, current_user.id, db)
+    event_data = {
+        "target_type": "comment",
+        "target_id": comment_id,
+        "article_id": comment.article_id,
+        "likes_count": len(comment.likes),
+        "user_id": current_user.id,
+    }
+    await publish_event(f"article:{comment.article_id}", "like_removed", event_data)
     return LikeResponse(
         likes_count=len(comment.likes),
         is_liked=comment.is_liked,
@@ -249,8 +294,10 @@ async def delete_comment(
     if comment.user_id != current_user.id and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
+    article_id = comment.article_id
     await db.delete(comment)
     await db.commit()
+    await publish_event(f"article:{article_id}", "comment_deleted", {"id": comment_id})
 
 
 @router.post(
@@ -290,5 +337,19 @@ async def create_reply(
     if fetched is None:
         raise HTTPException(status_code=404, detail="Comment not found")
     await _apply_like_counts(fetched, current_user.id, db)
+    event_data = {
+        "id": fetched.id,
+        "text": fetched.text,
+        "article_id": fetched.article_id,
+        "user_id": fetched.user_id,
+        "parent_id": fetched.parent_id,
+        "root_id": fetched.root_id,
+        "depth": fetched.depth,
+        "likes_count": 0,
+        "is_liked": False,
+        "created_at": fetched.created_at.isoformat(),
+        "updated_at": fetched.updated_at.isoformat(),
+    }
+    await publish_event(f"article:{fetched.article_id}", "comment_created", event_data)
     return CommentResponse.model_validate(fetched)
 

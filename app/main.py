@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.database import AsyncSessionLocal, engine
+from app.events import start_pubsub_listener, stop_pubsub_listener
 from app.routers.articles import router
 from app.routers.auth import router as auth_router
 from app.routers.categories import router as categories_router
@@ -21,9 +22,15 @@ from app.ws import router as ws_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    pubsub_task = None
+    try:
+        pubsub_task = await start_pubsub_listener()
+    except Exception:
+        pass
     async with AsyncSessionLocal() as db:
         await create_admin_if_not_exists(db)
     yield
+    await stop_pubsub_listener(pubsub_task)
     await engine.dispose()
 
 
