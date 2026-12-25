@@ -10,8 +10,9 @@ from sqlalchemy.orm import selectinload
 from app.cache import delete_cache, delete_pattern, get_cache, set_cache
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_user_optional
-from app.models import Article, Category, Like, Tag, User
+from app.models import Article, Category, Comment, Like, Tag, User
 from app.schemas.article import ArticleCreate, ArticleResponse
+from app.schemas.comment import CommentResponse
 from app.schemas.like import LikeResponse
 from app.schemas.pagination import Page
 from app.utils.slug import generate_unique_slug
@@ -241,6 +242,61 @@ async def get_article(
     article_response = ArticleResponse.model_validate(article_orm)
     await set_cache(f"article:{article_id}", article_response.model_dump_json(), expire=60)
     return article_response
+
+
+@router.get(
+    "/{article_id}/comments",
+    response_model=list[CommentResponse],
+)
+async def list_article_comments(
+    article_id: int,
+    current_user: Annotated[User | None, Depends(get_current_user_optional)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> list[CommentResponse]:
+    article = await db.get(Article, article_id)
+    if article is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+
+    result = await db.execute(
+        select(Comment)
+        .options(selectinload(Comment.likes))
+        .where(Comment.article_id == article_id)
+        .order_by(Comment.created_at.asc(), Comment.id.asc())
+    )
+    comments = list(result.scalars().all())
+
+    responses: dict[int, CommentResponse] = {}
+    for comment in comments:
+        resp = CommentResponse.model_validate(comment)
+        resp.likes_count = len(comment.likes)
+        resp.is_liked = False
+        responses[comment.id] = resp
+
+    if current_user is not None and comments:
+        liked_ids = set(
+            (
+                await db.scalars(
+                    select(Like.comment_id).where(
+                        Like.user_id == current_user.id,
+                        Like.comment_id.in_([comment.id for comment in comments]),
+                    )
+                )
+            ).all()
+        )
+        for comment in comments:
+            responses[comment.id].is_liked = comment.id in liked_ids
+
+    roots: list[CommentResponse] = []
+    for comment in comments:
+        resp = responses[comment.id]
+        if comment.parent_id is None:
+            roots.append(resp)
+        else:
+            parent_resp = responses.get(comment.parent_id)
+            if parent_resp is not None:
+                parent_resp.replies.append(resp)
+
+    return roots
 
 
 @router.post("/{article_id}/like", response_model=LikeResponse)

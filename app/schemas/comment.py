@@ -1,11 +1,17 @@
+from __future__ import annotations
+
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CommentCreate(BaseModel):
     text: str = Field(min_length=1)
     article_id: int
+
+
+class ReplyCreate(BaseModel):
+    text: str = Field(min_length=1)
 
 
 class CommentResponse(BaseModel):
@@ -20,5 +26,23 @@ class CommentResponse(BaseModel):
     is_liked: bool = False
     created_at: datetime
     updated_at: datetime
+    replies: list[CommentResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ensure_replies(cls, data: object) -> object:
+        if hasattr(data, "__table__"):
+            d = {c.name: getattr(data, c.name) for c in data.__table__.columns}
+            d["replies"] = []
+            for attr in ("likes_count", "is_liked"):
+                if hasattr(data, attr):
+                    d[attr] = getattr(data, attr)
+            return d
+        if isinstance(data, dict) and "replies" not in data:
+            data["replies"] = []
+        return data
+
+
+CommentResponse.model_rebuild()

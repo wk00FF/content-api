@@ -11,7 +11,7 @@ from app.cache import delete_cache, delete_pattern
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_user_optional
 from app.models import Article, Comment, Like, User
-from app.schemas.comment import CommentCreate, CommentResponse
+from app.schemas.comment import CommentCreate, CommentResponse, ReplyCreate
 from app.schemas.like import LikeResponse
 from app.schemas.pagination import Page
 
@@ -93,6 +93,8 @@ async def create_comment(
     )
 
     db.add(comment)
+    await db.flush()
+    comment.root_id = comment.id
     await db.commit()
     fetched = await db.scalar(
         select(Comment)
@@ -249,3 +251,44 @@ async def delete_comment(
 
     await db.delete(comment)
     await db.commit()
+
+
+@router.post(
+    "/{comment_id}/reply",
+    response_model=CommentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_reply(
+    comment_id: int,
+    reply_in: ReplyCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> CommentResponse:
+    parent = await db.get(Comment, comment_id)
+    if parent is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+
+    root_id = parent.root_id if parent.root_id is not None else parent.id
+    depth = min(parent.depth + 1, 5)
+
+    comment = Comment(
+        text=reply_in.text,
+        article_id=parent.article_id,
+        user_id=current_user.id,
+        parent_id=parent.id,
+        root_id=root_id,
+        depth=depth,
+    )
+
+    db.add(comment)
+    await db.commit()
+    fetched = await db.scalar(
+        select(Comment)
+        .options(selectinload(Comment.likes))
+        .where(Comment.id == comment.id)
+    )
+    if fetched is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    await _apply_like_counts(fetched, current_user.id, db)
+    return CommentResponse.model_validate(fetched)
+
