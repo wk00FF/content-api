@@ -31,6 +31,8 @@ class ArticleResponse(BaseModel):
     user: UserResponse | None = None
     tags: list[TagResponse] = []
     comments: list[CommentResponse] = []
+    likes_count: int = 0
+    is_liked: bool = False
     created_at: datetime
     updated_at: datetime
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models import Category, Comment, Tag, User
+    from app.models import Category, Comment, Like, Tag, User
 
 article_tags = Table(
     "article_tags",
@@ -44,3 +44,6 @@ class Article(Base):
     comments: Mapped[list[Comment]] = relationship(
         back_populates="article", cascade="all, delete-orphan"
     )
+    likes: Mapped[list[Like]] = relationship(back_populates="article", cascade="all, delete-orphan")
+    likes_count: int = 0
+    is_liked: bool = False

@@ -5,14 +5,75 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.cache import delete_cache, delete_pattern
 from app.database import get_db
-from app.dependencies import get_current_user
-from app.models import Article, Comment, User
+from app.dependencies import get_current_user, get_current_user_optional
+from app.models import Article, Comment, Like, User
 from app.schemas.comment import CommentCreate, CommentResponse
+from app.schemas.like import LikeResponse
 from app.schemas.pagination import Page
 
 router = APIRouter(prefix="/comments", tags=["Comments"])
+
+
+async def _apply_like_counts(
+    comment: Comment,
+    current_user_id: int | None,
+    db: AsyncSession,
+) -> None:
+    comment.likes_count = len(comment.likes)
+    if current_user_id is None:
+        comment.is_liked = False
+        return
+
+    liked = await db.scalar(
+        select(Like.id).where(
+            Like.user_id == current_user_id,
+            Like.comment_id == comment.id,
+        )
+    )
+    comment.is_liked = liked is not None
+
+
+async def _apply_like_counts_many(
+    comments: list[Comment],
+    current_user_id: int | None,
+    db: AsyncSession,
+) -> None:
+    for comment in comments:
+        comment.likes_count = len(comment.likes)
+
+    if current_user_id is None or not comments:
+        for comment in comments:
+            comment.is_liked = False
+        return
+
+    liked_ids = set(
+        (
+            await db.scalars(
+                select(Like.comment_id).where(
+                    Like.user_id == current_user_id,
+                    Like.comment_id.in_([comment.id for comment in comments]),
+                )
+            )
+        ).all()
+    )
+    for comment in comments:
+        comment.is_liked = comment.id in liked_ids
+
+
+async def _get_comment_with_likes(comment_id: int, db: AsyncSession) -> Comment:
+    comment = await db.scalar(
+        select(Comment)
+        .options(selectinload(Comment.likes))
+        .where(Comment.id == comment_id)
+        .execution_options(populate_existing=True)
+    )
+    if comment is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    return comment
 
 
 @router.post("/", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)
@@ -33,18 +94,26 @@ async def create_comment(
 
     db.add(comment)
     await db.commit()
-    await db.refresh(comment)
-    return CommentResponse.model_validate(comment)
+    fetched = await db.scalar(
+        select(Comment)
+        .options(selectinload(Comment.likes))
+        .where(Comment.id == comment.id)
+    )
+    if fetched is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    await _apply_like_counts(fetched, current_user.id, db)
+    return CommentResponse.model_validate(fetched)
 
 
 @router.get("/", response_model=Page[CommentResponse])
 async def list_comments(
+    current_user: Annotated[User | None, Depends(get_current_user_optional)],
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     article_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Page[CommentResponse]:
-    stmt = select(Comment)
+    stmt = select(Comment).options(selectinload(Comment.likes))
     if article_id is not None:
         stmt = stmt.where(Comment.article_id == article_id)
 
@@ -56,7 +125,10 @@ async def list_comments(
     total = count_result.scalar_one()
 
     result = await db.execute(stmt.limit(limit).offset(offset))
-    comments = result.scalars().all()
+    comments = list(result.scalars().all())
+    await _apply_like_counts_many(
+        comments, current_user.id if current_user else None, db
+    )
     return Page[CommentResponse](
         items=[CommentResponse.model_validate(c) for c in comments],
         total=total,
@@ -68,11 +140,11 @@ async def list_comments(
 @router.get("/{comment_id}", response_model=CommentResponse)
 async def get_comment(
     comment_id: int,
+    current_user: Annotated[User | None, Depends(get_current_user_optional)],
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> CommentResponse:
-    comment = await db.get(Comment, comment_id)
-    if comment is None:
-        raise HTTPException(status_code=404, detail="Comment not found")
+    comment = await _get_comment_with_likes(comment_id, db)
+    await _apply_like_counts(comment, current_user.id if current_user else None, db)
     return CommentResponse.model_validate(comment)
 
 
@@ -94,8 +166,72 @@ async def update_comment(
     comment.article_id = comment_in.article_id
 
     await db.commit()
-    await db.refresh(comment)
+    comment = await db.scalar(
+        select(Comment)
+        .options(selectinload(Comment.likes))
+        .where(Comment.id == comment_id)
+    )
+    assert comment is not None
+    await _apply_like_counts(comment, current_user.id, db)
     return CommentResponse.model_validate(comment)
+
+
+@router.post("/{comment_id}/like", response_model=LikeResponse)
+async def like_comment(
+    comment_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> LikeResponse:
+    comment = await _get_comment_with_likes(comment_id, db)
+
+    existing = await db.scalar(
+        select(Like).where(
+            Like.user_id == current_user.id,
+            Like.comment_id == comment_id,
+        )
+    )
+    if existing is None:
+        db.add(Like(user_id=current_user.id, comment_id=comment_id))
+        await db.commit()
+
+    await delete_cache(f"comment:{comment_id}")
+    await delete_pattern("comments:list:*")
+
+    comment = await _get_comment_with_likes(comment_id, db)
+    await _apply_like_counts(comment, current_user.id, db)
+    return LikeResponse(
+        likes_count=len(comment.likes),
+        is_liked=comment.is_liked,
+    )
+
+
+@router.delete("/{comment_id}/like", response_model=LikeResponse)
+async def unlike_comment(
+    comment_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> LikeResponse:
+    comment = await _get_comment_with_likes(comment_id, db)
+
+    like = await db.scalar(
+        select(Like).where(
+            Like.user_id == current_user.id,
+            Like.comment_id == comment_id,
+        )
+    )
+    if like is not None:
+        await db.delete(like)
+        await db.commit()
+
+    await delete_cache(f"comment:{comment_id}")
+    await delete_pattern("comments:list:*")
+
+    comment = await _get_comment_with_likes(comment_id, db)
+    await _apply_like_counts(comment, current_user.id, db)
+    return LikeResponse(
+        likes_count=len(comment.likes),
+        is_liked=comment.is_liked,
+    )
 
 
 @router.delete("/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)

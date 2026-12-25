@@ -10,7 +10,7 @@ from app.models import Article
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models import User
+    from app.models import Like, User
 
 
 class Comment(Base):
@@ -29,3 +29,6 @@ class Comment(Base):
     )
     article: Mapped[Article] = relationship(back_populates="comments")
     user: Mapped[User] = relationship(back_populates="comments")
+    likes: Mapped[list[Like]] = relationship(back_populates="comment", cascade="all, delete-orphan")
+    likes_count: int = 0
+    is_liked: bool = False

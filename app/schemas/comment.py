@@ -13,6 +13,8 @@ class CommentResponse(BaseModel):
     text: str
     article_id: int
     user_id: int | None = None
+    likes_count: int = 0
+    is_liked: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

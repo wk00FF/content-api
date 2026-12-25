@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models import Article, Comment
+    from app.models import Article, Comment, Like
 
 
 class User(Base):
@@ -31,3 +31,4 @@ class User(Base):
         back_populates="user", cascade="all, delete-orphan"
     )
     comments: Mapped[list[Comment]] = relationship(back_populates="user")
+    likes: Mapped[list[Like]] = relationship(back_populates="user", cascade="all, delete-orphan")

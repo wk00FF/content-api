@@ -9,9 +9,10 @@ from sqlalchemy.orm import selectinload
 
 from app.cache import delete_cache, delete_pattern, get_cache, set_cache
 from app.database import get_db
-from app.dependencies import get_current_user
-from app.models import Article, Category, Tag, User
+from app.dependencies import get_current_user, get_current_user_optional
+from app.models import Article, Category, Like, Tag, User
 from app.schemas.article import ArticleCreate, ArticleResponse
+from app.schemas.like import LikeResponse
 from app.schemas.pagination import Page
 from app.utils.slug import generate_unique_slug
 
@@ -30,12 +31,60 @@ async def get_article_or_404(
             selectinload(Article.user),
             selectinload(Article.tags),
             selectinload(Article.comments),
+            selectinload(Article.likes),
         )
+        .execution_options(populate_existing=True)
     )
     article = result.scalars().first()
     if article is None:
         raise HTTPException(status_code=404, detail="Article not found")
     return article
+
+
+async def _apply_like_counts(
+    article: Article,
+    current_user_id: int | None,
+    db: AsyncSession,
+) -> None:
+    article.likes_count = len(article.likes)
+    if current_user_id is None:
+        article.is_liked = False
+        return
+
+    liked = await db.scalar(
+        select(Like.id).where(
+            Like.user_id == current_user_id,
+            Like.article_id == article.id,
+        )
+    )
+    article.is_liked = liked is not None
+
+
+async def _apply_like_counts_many(
+    articles: list[Article],
+    current_user_id: int | None,
+    db: AsyncSession,
+) -> None:
+    for article in articles:
+        article.likes_count = len(article.likes)
+
+    if current_user_id is None or not articles:
+        for article in articles:
+            article.is_liked = False
+        return
+
+    liked_ids = set(
+        (
+            await db.scalars(
+                select(Like.article_id).where(
+                    Like.user_id == current_user_id,
+                    Like.article_id.in_([article.id for article in articles]),
+                )
+            )
+        ).all()
+    )
+    for article in articles:
+        article.is_liked = article.id in liked_ids
 
 
 @router.post("/", response_model=ArticleResponse, status_code=status.HTTP_201_CREATED)
@@ -67,11 +116,13 @@ async def create_article(
     await delete_cache(f"article:{article.id}")
     await delete_pattern("articles:list:*")
     article = await get_article_or_404(article.id, db)
+    await _apply_like_counts(article, None, db)
     return ArticleResponse.model_validate(article)
 
 
 @router.get("/", response_model=Page[ArticleResponse])
 async def list_articles(
+    current_user: Annotated[User | None, Depends(get_current_user_optional)],
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     category_id: int | None = Query(None),
@@ -116,7 +167,23 @@ async def list_articles(
     if is_default_list:
         cached = await get_cache("articles:list:default")
         if cached is not None:
-            return Page[ArticleResponse].model_validate_json(cached)
+            page = Page[ArticleResponse].model_validate_json(cached)
+            if current_user is not None:
+                liked_ids = set(
+                    (
+                        await db.scalars(
+                            select(Like.article_id).where(
+                                Like.user_id == current_user.id,
+                                Like.article_id.in_(
+                                    [article.id for article in page.items]
+                                ),
+                            )
+                        )
+                    ).all()
+                )
+                for article in page.items:
+                    article.is_liked = article.id in liked_ids
+            return page
 
     count_stmt = select(func.count()).select_from(Article).where(*filters)
     total = (await db.execute(count_stmt)).scalar_one()
@@ -130,11 +197,13 @@ async def list_articles(
             selectinload(Article.user),
             selectinload(Article.tags),
             selectinload(Article.comments),
+            selectinload(Article.likes),
         )
         .limit(limit)
         .offset(offset)
     )
-    articles = result.scalars().all()
+    articles = list(result.scalars().all())
+    await _apply_like_counts_many(articles, current_user.id if current_user else None, db)
     page = Page[ArticleResponse](
         items=[ArticleResponse.model_validate(a) for a in articles],
         total=total,
@@ -151,16 +220,85 @@ async def list_articles(
 @router.get("/{article_id}", response_model=ArticleResponse)
 async def get_article(
     article_id: int,
+    current_user: Annotated[User | None, Depends(get_current_user_optional)],
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> ArticleResponse:
     cached = await get_cache(f"article:{article_id}")
     if cached is not None:
-        return ArticleResponse.model_validate_json(cached)
+        article_response = ArticleResponse.model_validate_json(cached)
+        if current_user is not None:
+            liked = await db.scalar(
+                select(Like.id).where(
+                    Like.user_id == current_user.id,
+                    Like.article_id == article_id,
+                )
+            )
+            article_response.is_liked = liked is not None
+        return article_response
 
-    article = await get_article_or_404(article_id, db)
-    article_response = ArticleResponse.model_validate(article)
+    article_orm = await get_article_or_404(article_id, db)
+    await _apply_like_counts(article_orm, current_user.id if current_user else None, db)
+    article_response = ArticleResponse.model_validate(article_orm)
     await set_cache(f"article:{article_id}", article_response.model_dump_json(), expire=60)
     return article_response
+
+
+@router.post("/{article_id}/like", response_model=LikeResponse)
+async def like_article(
+    article_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> LikeResponse:
+    article = await get_article_or_404(article_id, db)
+
+    existing = await db.scalar(
+        select(Like).where(
+            Like.user_id == current_user.id,
+            Like.article_id == article_id,
+        )
+    )
+    if existing is None:
+        db.add(Like(user_id=current_user.id, article_id=article_id))
+        await db.commit()
+
+    await delete_cache(f"article:{article_id}")
+    await delete_pattern("articles:list:*")
+
+    article = await get_article_or_404(article_id, db)
+    await _apply_like_counts(article, current_user.id, db)
+    return LikeResponse(
+        likes_count=len(article.likes),
+        is_liked=article.is_liked,
+    )
+
+
+@router.delete("/{article_id}/like", response_model=LikeResponse)
+async def unlike_article(
+    article_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> LikeResponse:
+    article = await get_article_or_404(article_id, db)
+
+    like = await db.scalar(
+        select(Like).where(
+            Like.user_id == current_user.id,
+            Like.article_id == article_id,
+        )
+    )
+    if like is not None:
+        await db.delete(like)
+        await db.commit()
+
+    await delete_cache(f"article:{article_id}")
+    await delete_pattern("articles:list:*")
+
+    article = await get_article_or_404(article_id, db)
+    await _apply_like_counts(article, current_user.id, db)
+    return LikeResponse(
+        likes_count=len(article.likes),
+        is_liked=article.is_liked,
+    )
 
 
 @router.put("/{article_id}", response_model=ArticleResponse)
@@ -201,6 +339,7 @@ async def update_article(
     await delete_cache(f"article:{article.id}")
     await delete_pattern("articles:list:*")
     article = await get_article_or_404(article.id, db)
+    await _apply_like_counts(article, current_user.id, db)
     return ArticleResponse.model_validate(article)
 
 
