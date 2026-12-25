@@ -40,8 +40,10 @@ async def _listen(pubsub) -> None:
                 channel_key = channel.removeprefix("ws:")
                 event = json.loads(message["data"])
                 await manager.broadcast(channel_key, event)
-    except (asyncio.CancelledError, Exception):
-        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("PubSub listener error")
 
 
 async def stop_pubsub_listener(task: asyncio.Task | None) -> None:

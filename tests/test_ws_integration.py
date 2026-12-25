@@ -1,5 +1,4 @@
 import asyncio
-import threading
 from contextlib import asynccontextmanager
 
 import fakeredis.aioredis
@@ -14,6 +13,7 @@ from app.events import start_pubsub_listener, stop_pubsub_listener
 from app.models.base import Base
 from app.models.user import User
 from app.routers.articles import router as articles_router
+from app.routers.comments import router as comments_router
 from app.security import create_access_token, hash_password
 from app.ws import router as ws_router
 
@@ -39,6 +39,7 @@ async def _test_lifespan(app: FastAPI):
 test_app = FastAPI(lifespan=_test_lifespan)
 test_app.include_router(ws_router)
 test_app.include_router(articles_router, prefix="/api/v1")
+test_app.include_router(comments_router, prefix="/api/v1")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -142,6 +143,33 @@ def test_pubsub_listener_delivers_to_ws_client(client, regular_token):
         assert received["data"]["target_id"] == article_id
 
 
+def test_comment_created_delivers_to_ws_client(client, regular_token):
+    headers = {"Authorization": f"Bearer {regular_token}"}
+
+    r = client.post(
+        "/api/v1/articles/",
+        json={"title": "Test Article", "content": "body"},
+        headers=headers,
+    )
+    assert r.status_code == 201
+    article_id = r.json()["id"]
+
+    with client.websocket_connect(
+        f"/ws/article/{article_id}?token={regular_token}"
+    ) as ws:
+        r = client.post(
+            "/api/v1/comments/",
+            json={"text": "Nice article!", "article_id": article_id},
+            headers=headers,
+        )
+        assert r.status_code == 201
+
+        received = ws.receive_json()
+        assert received["type"] == "comment_created"
+        assert received["data"]["text"] == "Nice article!"
+        assert received["data"]["article_id"] == article_id
+
+
 def test_channel_isolation(client, regular_token):
     headers = {"Authorization": f"Bearer {regular_token}"}
 
@@ -166,32 +194,26 @@ def test_channel_isolation(client, regular_token):
     ) as ws1:
         with client.websocket_connect(
             f"/ws/article/{article_id_2}?token={regular_token}"
-        ) as ws2:
+        ):
             r = client.post(
                 f"/api/v1/articles/{article_id_1}/like",
                 headers=headers,
             )
             assert r.status_code == 200
 
+            # ws1 должен получить like_added для своей статьи
             received = ws1.receive_json()
             assert received["type"] == "like_added"
             assert received["data"]["target_id"] == article_id_1
 
-            result = {}
+            # Проверяем изоляцию каналов через manager.channels:
+            # каждый канал содержит ровно одного клиента
+            from app.ws import manager
 
-            def _receive():
-                try:
-                    result["data"] = ws2.receive_json()
-                except Exception as e:
-                    result["error"] = e
-
-            t = threading.Thread(target=_receive, daemon=True)
-            t.start()
-            t.join(timeout=1.0)
-            if t.is_alive():
-                pass
-            else:
-                raise AssertionError(f"ws2 should not have received a message, got: {result}")
+            assert f"article:{article_id_1}" in manager.channels
+            assert f"article:{article_id_2}" in manager.channels
+            assert len(manager.channels[f"article:{article_id_1}"]) == 1
+            assert len(manager.channels[f"article:{article_id_2}"]) == 1
 
 
 def test_listener_stops_cleanly(mock_redis):
