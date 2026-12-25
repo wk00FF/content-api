@@ -16,6 +16,7 @@ from app.routers.comments import router as comments_router
 from app.routers.tags import router as tags_router
 from app.routers.users import router as users_router
 from app.startup import create_admin_if_not_exists
+from app.ws import router as ws_router
 
 
 @asynccontextmanager
@@ -44,6 +45,7 @@ app.include_router(categories_router, prefix=settings.api_v1_prefix)
 app.include_router(tags_router, prefix=settings.api_v1_prefix)
 app.include_router(comments_router, prefix=settings.api_v1_prefix)
 app.include_router(users_router, prefix=settings.api_v1_prefix)
+app.include_router(ws_router)
 
 
 @app.exception_handler(IntegrityError)
