@@ -14,11 +14,19 @@ class ReplyCreate(BaseModel):
     text: str = Field(min_length=1)
 
 
+class CommentUser(BaseModel):
+    id: int
+    name: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class CommentResponse(BaseModel):
     id: int
     text: str
     article_id: int
     user_id: int | None = None
+    user: CommentUser | None = None
     parent_id: int | None = None
     root_id: int | None = None
     depth: int = 0
@@ -36,7 +44,7 @@ class CommentResponse(BaseModel):
         if hasattr(data, "__table__"):
             d = {c.name: getattr(data, c.name) for c in data.__table__.columns}
             d["replies"] = []
-            for attr in ("likes_count", "is_liked"):
+            for attr in ("likes_count", "is_liked", "user"):
                 if hasattr(data, attr):
                     d[attr] = getattr(data, attr)
             return d

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.cache import delete_cache, delete_pattern
 from app.database import get_db
@@ -68,7 +68,7 @@ async def _apply_like_counts_many(
 async def _get_comment_with_likes(comment_id: int, db: AsyncSession) -> Comment:
     comment = await db.scalar(
         select(Comment)
-        .options(selectinload(Comment.likes))
+        .options(selectinload(Comment.likes), joinedload(Comment.user))
         .where(Comment.id == comment_id)
         .execution_options(populate_existing=True)
     )
@@ -99,8 +99,9 @@ async def create_comment(
     await db.commit()
     fetched = await db.scalar(
         select(Comment)
-        .options(selectinload(Comment.likes))
+        .options(selectinload(Comment.likes), joinedload(Comment.user))
         .where(Comment.id == comment.id)
+        .execution_options(populate_existing=True)
     )
     if fetched is None:
         raise HTTPException(status_code=404, detail="Comment not found")
@@ -130,7 +131,7 @@ async def list_comments(
     article_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> Page[CommentResponse]:
-    stmt = select(Comment).options(selectinload(Comment.likes))
+    stmt = select(Comment).options(selectinload(Comment.likes), joinedload(Comment.user))
     if article_id is not None:
         stmt = stmt.where(Comment.article_id == article_id)
 
@@ -141,7 +142,9 @@ async def list_comments(
     count_result = await db.execute(count_stmt)
     total = count_result.scalar_one()
 
-    result = await db.execute(stmt.limit(limit).offset(offset))
+    result = await db.execute(
+        stmt.limit(limit).offset(offset).execution_options(populate_existing=True)
+    )
     comments = list(result.scalars().all())
     await _apply_like_counts_many(
         comments, current_user.id if current_user else None, db
@@ -185,8 +188,9 @@ async def update_comment(
     await db.commit()
     comment = await db.scalar(
         select(Comment)
-        .options(selectinload(Comment.likes))
+        .options(selectinload(Comment.likes), joinedload(Comment.user))
         .where(Comment.id == comment_id)
+        .execution_options(populate_existing=True)
     )
     assert comment is not None
     await _apply_like_counts(comment, current_user.id, db)
@@ -331,8 +335,9 @@ async def create_reply(
     await db.commit()
     fetched = await db.scalar(
         select(Comment)
-        .options(selectinload(Comment.likes))
+        .options(selectinload(Comment.likes), selectinload(Comment.user))
         .where(Comment.id == comment.id)
+        .execution_options(populate_existing=True)
     )
     if fetched is None:
         raise HTTPException(status_code=404, detail="Comment not found")

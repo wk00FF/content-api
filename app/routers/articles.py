@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.cache import delete_cache, delete_pattern, get_cache, set_cache
 from app.database import get_db
@@ -276,9 +276,10 @@ async def list_article_comments(
 
     result = await db.execute(
         select(Comment)
-        .options(selectinload(Comment.likes))
+        .options(selectinload(Comment.likes), joinedload(Comment.user))
         .where(Comment.article_id == article_id)
         .order_by(Comment.created_at.asc(), Comment.id.asc())
+        .execution_options(populate_existing=True)
     )
     comments = list(result.scalars().all())
 

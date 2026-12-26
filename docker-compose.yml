@@ -34,7 +34,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_URL: postgresql+asyncpg://admin:secret@db:5432/content_db
       APP_NAME: ${APP_NAME:-content-api}
       ENVIRONMENT: ${ENVIRONMENT:-local}
       DEBUG: ${DEBUG:-false}

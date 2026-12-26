@@ -175,7 +175,7 @@ content-api/
 
 `CommentCreate`: `text`, `article_id`
 `ReplyCreate`: `text`
-`CommentResponse`: `id`, `text`, `article_id`, `user_id?`, `parent_id?`, `root_id?`, `depth`, `likes_count`, `is_liked`, `replies`, `created_at`, `updated_at`
+`CommentResponse`: `id`, `text`, `article_id`, `user_id?`, `user?`, `parent_id?`, `root_id?`, `depth`, `likes_count`, `is_liked`, `replies`, `created_at`, `updated_at`
 
 - Вложенность: `parent_id` (на кого отвечают), `root_id` (ID корневого комментария; у корня `root_id = id`), `depth` (0 для корня).
 - `max_depth = 5`. При ответе на комментарий с `depth = 5` новый комментарий получает `depth = 5` (схлопывание, не 400), `parent_id` = тот, на кого ответили.

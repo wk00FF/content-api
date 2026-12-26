@@ -254,3 +254,107 @@ async def test_comments_pagination_and_filter(client: AsyncClient) -> None:
     # limit=101 -> 422
     r = await client.get("/api/v1/comments/?limit=101")
     assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_comment_get_includes_user(client: AsyncClient) -> None:
+    await _register(client, "comment-user@example.com")
+    tokens = await _login(client, "comment-user@example.com")
+    headers = _auth_headers(tokens)
+
+    article_id = await _create_article(client, headers)
+
+    response = await client.post(
+        "/api/v1/comments/",
+        json={"text": "hello with user", "article_id": article_id},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    comment = response.json()
+    comment_id = comment["id"]
+
+    response = await client.get(f"/api/v1/comments/{comment_id}")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["user"] is not None
+    assert data["user"]["id"] == comment["user_id"]
+    assert isinstance(data["user"]["name"], str)
+    assert len(data["user"]["name"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_comment_list_includes_user(client: AsyncClient) -> None:
+    await _register(client, "comment-list-user@example.com")
+    tokens = await _login(client, "comment-list-user@example.com")
+    headers = _auth_headers(tokens)
+
+    article_id = await _create_article(client, headers)
+
+    await client.post(
+        "/api/v1/comments/",
+        json={"text": "c1", "article_id": article_id},
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/comments/",
+        json={"text": "c2", "article_id": article_id},
+        headers=headers,
+    )
+
+    response = await client.get("/api/v1/comments/")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["total"] == 2
+    for item in data["items"]:
+        assert item["user"] is not None
+        assert "id" in item["user"]
+        assert "name" in item["user"]
+
+
+@pytest.mark.asyncio
+async def test_comment_user_null_when_user_deleted(
+    client: AsyncClient, test_session
+) -> None:
+    # Статья принадлежит другому пользователю, чтобы удаление комментатора
+    # не каскадно удалило статью и комментарий.
+    await _register(client, "comment-article-owner@example.com")
+    owner_tokens = await _login(client, "comment-article-owner@example.com")
+    owner_headers = _auth_headers(owner_tokens)
+    article_id = await _create_article(client, owner_headers)
+
+    await _register(client, "comment-delete-user@example.com")
+    tokens = await _login(client, "comment-delete-user@example.com")
+    headers = _auth_headers(tokens)
+
+    response = await client.post(
+        "/api/v1/comments/",
+        json={"text": "orphan comment", "article_id": article_id},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    comment = response.json()
+    comment_id = comment["id"]
+    user_id = comment["user_id"]
+
+    # Удаляем пользователя через test_session
+    from app.models.user import User
+
+    user = await test_session.get(User, user_id)
+    assert user is not None
+    await test_session.delete(user)
+    await test_session.commit()
+
+    # GET комментария — user должен быть null, без падения
+    response = await client.get(f"/api/v1/comments/{comment_id}")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["user"] is None
+    assert data["user_id"] is None
+
+    # GET списка — user тоже null
+    response = await client.get("/api/v1/comments/")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    for item in data["items"]:
+        if item["id"] == comment_id:
+            assert item["user"] is None
