@@ -46,6 +46,9 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    volumes:
+      - uploads_data:/app/uploads
 
 volumes:
   pgdata:
+  uploads_data:

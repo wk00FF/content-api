@@ -324,3 +324,48 @@ async def test_delete_nonexistent_user_by_admin_returns_404(
     )
 
     assert response.status_code == 404
+
+
+async def test_post_me_avatar_valid_upload_returns_200(client: AsyncClient) -> None:
+    await _register(client, "avatar@example.com")
+    tokens = await _login(client, "avatar@example.com")
+
+    response = await client.post(
+        "/api/v1/users/me/avatar",
+        files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["avatar_url"] is not None
+    assert data["avatar_url"].startswith("/uploads/avatars/")
+    assert data["avatar_url"].endswith(".png")
+
+
+async def test_post_me_avatar_invalid_type_returns_415(client: AsyncClient) -> None:
+    await _register(client, "avatartype@example.com")
+    tokens = await _login(client, "avatartype@example.com")
+
+    response = await client.post(
+        "/api/v1/users/me/avatar",
+        files={"file": ("document.pdf", b"%PDF-1.4", "application/pdf")},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 415
+
+
+async def test_post_me_avatar_too_large_returns_413(client: AsyncClient) -> None:
+    await _register(client, "avatarlarge@example.com")
+    tokens = await _login(client, "avatarlarge@example.com")
+
+    large_content = b"x" * (2 * 1024 * 1024 + 1)
+
+    response = await client.post(
+        "/api/v1/users/me/avatar",
+        files={"file": ("large.png", large_content, "image/png")},
+        headers=_auth_headers(tokens),
+    )
+
+    assert response.status_code == 413

@@ -16,6 +16,7 @@ class UserResponse(BaseModel):
     is_active: bool
     is_superuser: bool
     created_at: datetime
+    avatar_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

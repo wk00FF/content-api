@@ -1,6 +1,8 @@
+import uuid
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import func, select
 
 from app.dependencies import DbSession, get_current_superuser, get_current_user
@@ -10,6 +12,10 @@ from app.schemas.auth import ChangePasswordRequest
 from app.schemas.pagination import Page
 from app.schemas.user import UserResponse, UserUpdate
 from app.security import hash_password, verify_password
+
+ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp"}
+MAX_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
+UPLOAD_DIR = Path("uploads/avatars")
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -124,3 +130,36 @@ async def delete_user(
     await db.commit()
     await publish_event("users", "user_deleted", {"id": user_id})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/me/avatar", response_model=UserResponse)
+async def upload_avatar(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: DbSession,
+    file: Annotated[UploadFile, File()],
+) -> UserResponse:
+    if file.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Only image/png, image/jpeg, image/webp are allowed",
+        )
+
+    contents = await file.read()
+    if len(contents) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="File size must not exceed 2 MB",
+        )
+
+    ext = Path(file.filename or "").suffix.lower() or ".bin"
+    filename = f"{current_user.id}-{uuid.uuid4()}{ext}"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    file_path = UPLOAD_DIR / filename
+
+    with open(file_path, "wb") as f:
+        f.write(contents)
+
+    current_user.avatar_url = f"/uploads/avatars/{filename}"
+    await db.commit()
+    await db.refresh(current_user)
+    return UserResponse.model_validate(current_user)

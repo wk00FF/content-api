@@ -27,6 +27,7 @@ class User(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True, default=None)
     articles: Mapped[list[Article]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
