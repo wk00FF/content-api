@@ -4,6 +4,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.user import UserResponse
+
 
 class CommentCreate(BaseModel):
     text: str = Field(min_length=1)
@@ -14,10 +16,7 @@ class ReplyCreate(BaseModel):
     text: str = Field(min_length=1)
 
 
-class CommentUser(BaseModel):
-    id: int
-    name: str
-
+class CommentUser(UserResponse):
     model_config = ConfigDict(from_attributes=True)
 
 

@@ -24,6 +24,30 @@ def _auth_headers(tokens: dict) -> dict[str, str]:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
+async def _upload_avatar(client: AsyncClient, email: str) -> str:
+    tokens = await _login(client, email)
+    response = await client.post(
+        "/api/v1/users/me/avatar",
+        files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        headers=_auth_headers(tokens),
+    )
+    assert response.status_code == 200, response.text
+    avatar_url = response.json()["avatar_url"]
+    assert avatar_url is not None
+    return avatar_url
+
+
+async def _create_article(client: AsyncClient, email: str, title: str) -> int:
+    tokens = await _login(client, email)
+    response = await client.post(
+        "/api/v1/articles/",
+        json={"title": title},
+        headers=_auth_headers(tokens),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
 async def test_get_me_without_token_returns_401(client: AsyncClient) -> None:
     response = await client.get("/api/v1/users/me")
 
@@ -341,6 +365,85 @@ async def test_post_me_avatar_valid_upload_returns_200(client: AsyncClient) -> N
     assert data["avatar_url"] is not None
     assert data["avatar_url"].startswith("/uploads/avatars/")
     assert data["avatar_url"].endswith(".png")
+
+
+async def test_avatar_url_in_article_response(client: AsyncClient) -> None:
+    await _register(client, "article-avatar@example.com")
+    avatar_url = await _upload_avatar(client, "article-avatar@example.com")
+
+    article_id = await _create_article(client, "article-avatar@example.com", "Article with avatar")
+
+    response = await client.get(f"/api/v1/articles/{article_id}")
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["user"]["avatar_url"] == avatar_url
+    assert data["user"]["avatar_url"].startswith("/uploads/avatars/")
+
+
+async def test_avatar_url_in_articles_list(client: AsyncClient) -> None:
+    await _register(client, "list-avatar@example.com")
+    avatar_url = await _upload_avatar(client, "list-avatar@example.com")
+
+    article_id = await _create_article(client, "list-avatar@example.com", "Article listed")
+
+    response = await client.get("/api/v1/articles/")
+
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert any(item["id"] == article_id for item in items)
+    listed = next(item for item in items if item["id"] == article_id)
+    assert listed["user"]["avatar_url"] == avatar_url
+    assert listed["user"]["avatar_url"].startswith("/uploads/avatars/")
+
+
+async def test_avatar_url_in_comment_response(client: AsyncClient) -> None:
+    await _register(client, "comment-avatar@example.com")
+    avatar_url = await _upload_avatar(client, "comment-avatar@example.com")
+
+    article_id = await _create_article(client, "comment-avatar@example.com", "Article for comment")
+
+    response = await client.post(
+        "/api/v1/comments/",
+        json={"text": "comment with avatar", "article_id": article_id},
+        headers=_auth_headers(await _login(client, "comment-avatar@example.com")),
+    )
+    assert response.status_code == 201, response.text
+
+    response = await client.get(f"/api/v1/articles/{article_id}/comments")
+
+    assert response.status_code == 200, response.text
+    comments = response.json()
+    assert len(comments) == 1
+    assert comments[0]["user"]["avatar_url"] == avatar_url
+    assert comments[0]["user"]["avatar_url"].startswith("/uploads/avatars/")
+
+
+async def test_avatar_url_in_users_list(client: AsyncClient, admin_token: str) -> None:
+    await _register(client, "users-list-avatar@example.com")
+    avatar_url = await _upload_avatar(client, "users-list-avatar@example.com")
+
+    response = await client.get(
+        "/api/v1/users/", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+
+    assert response.status_code == 200, response.text
+    users = response.json()["items"]
+    listed = next(user for user in users if user["email"] == "users-list-avatar@example.com")
+    assert listed["avatar_url"] == avatar_url
+    assert listed["avatar_url"].startswith("/uploads/avatars/")
+
+
+async def test_avatar_url_null_when_not_uploaded(client: AsyncClient) -> None:
+    await _register(client, "no-avatar@example.com")
+
+    article_id = await _create_article(client, "no-avatar@example.com", "Article without avatar")
+
+    response = await client.get(f"/api/v1/articles/{article_id}")
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["user"]["avatar_url"] is None
 
 
 async def test_post_me_avatar_invalid_type_returns_415(client: AsyncClient) -> None:
