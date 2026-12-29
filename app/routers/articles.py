@@ -1,8 +1,18 @@
 ﻿from __future__ import annotations
 
+import uuid
+from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -19,6 +29,53 @@ from app.schemas.pagination import Page
 from app.utils.slug import generate_unique_slug
 
 router = APIRouter(prefix="/articles", tags=["Articles"])
+
+ALLOWED_COVER_TYPES = {"image/png", "image/jpeg", "image/webp"}
+MAX_COVER_SIZE = 5 * 1024 * 1024  # 5 MB
+UPLOAD_DIR = Path("/app/uploads/covers")
+
+
+async def _authorize_article_write(
+    article: Article,
+    current_user: User,
+) -> None:
+    if article.user_id != current_user.id and not current_user.is_superuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
+        )
+
+
+async def _save_cover(
+    article_id: int,
+    file: UploadFile,
+) -> str:
+    if file.content_type not in ALLOWED_COVER_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Only PNG, JPEG, WebP allowed",
+        )
+
+    content = await file.read()
+    if len(content) > MAX_COVER_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="File too large (max 5MB)",
+        )
+
+    ext = (Path(file.filename or "").suffix.lstrip(".")).lower() or "png"
+    if ext not in {"png", "jpg", "jpeg", "webp"}:
+        ext = "png"
+    if ext == "jpg":
+        ext = "jpeg"
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    new_filename = f"{article_id}-{uuid.uuid4()}.{ext}"
+    file_path = UPLOAD_DIR / new_filename
+
+    with open(file_path, "wb") as f:
+        f.write(content)
+
+    return f"/uploads/covers/{new_filename}"
 
 
 async def get_article_or_404(
@@ -444,6 +501,42 @@ async def update_article(
     }
     await publish_event("articles", "article_updated", event_data)
     await publish_event(f"article:{article.id}", "article_updated", event_data)
+    return ArticleResponse.model_validate(article)
+
+
+@router.post("/{article_id}/cover", response_model=ArticleResponse)
+async def upload_article_cover(
+    article_id: int,
+    file: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ArticleResponse:
+    article = await get_article_or_404(article_id, db)
+    await _authorize_article_write(article, current_user)
+
+    cover_url = await _save_cover(article_id, file)
+
+    article.cover_url = cover_url
+    await db.commit()
+    await db.refresh(article)
+
+    await delete_cache(f"article:{article_id}")
+    await delete_pattern("articles:list:*")
+
+    article = await get_article_or_404(article_id, db)
+    await _apply_like_counts(article, current_user.id, db)
+    await publish_event(
+        "articles",
+        "article_cover_updated",
+        {
+            "id": article.id,
+            "title": article.title,
+            "slug": article.slug,
+            "cover_url": article.cover_url,
+            "user_id": article.user_id,
+            "updated_at": article.updated_at.isoformat(),
+        },
+    )
     return ArticleResponse.model_validate(article)
 
 

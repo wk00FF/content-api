@@ -27,6 +27,7 @@ class ArticleResponse(BaseModel):
     title: str
     slug: str
     content: str | None = None
+    cover_url: str | None = None
     category: CategoryResponse | None = None
     user: UserResponse | None = None
     tags: list[TagResponse] = []
