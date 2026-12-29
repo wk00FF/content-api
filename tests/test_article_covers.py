@@ -195,3 +195,102 @@ async def test_cover_url_null_before_upload(
 
     assert response.status_code == 200
     assert response.json()["cover_url"] is None
+
+
+async def test_delete_cover_success(
+    client: AsyncClient,
+) -> None:
+    article = await _create_article(client, "cover-del@example.com", "Delete cover")
+    headers = _auth_headers(await _login(client, "cover-del@example.com"))
+
+    upload = await _upload_cover(client, article["id"], headers=headers)
+    assert upload.status_code == 200
+    cover_url = upload.json()["cover_url"]
+
+    response = await client.delete(
+        f"/api/v1/articles/{article['id']}/cover", headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["cover_url"] is None
+
+    # file is removed from disk
+    file_response = await client.get(cover_url)
+    assert file_response.status_code == 404
+
+    # GET article reflects null
+    article_response = await client.get(f"/api/v1/articles/{article['id']}")
+    assert article_response.json()["cover_url"] is None
+
+
+async def test_delete_cover_without_cover_returns_200(
+    client: AsyncClient,
+) -> None:
+    article = await _create_article(client, "cover-delnone@example.com", "No cover")
+    headers = _auth_headers(await _login(client, "cover-delnone@example.com"))
+
+    response = await client.delete(
+        f"/api/v1/articles/{article['id']}/cover", headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["cover_url"] is None
+
+
+async def test_delete_cover_non_owner_returns_403(
+    client: AsyncClient,
+) -> None:
+    article = await _create_article(client, "cover-delowner@example.com", "Protected")
+
+    await _register(client, "cover-delintruder@example.com")
+    intruder_headers = _auth_headers(
+        await _login(client, "cover-delintruder@example.com")
+    )
+
+    # upload as owner first
+    owner_headers = _auth_headers(await _login(client, "cover-delowner@example.com"))
+    await _upload_cover(client, article["id"], headers=owner_headers)
+
+    response = await client.delete(
+        f"/api/v1/articles/{article['id']}/cover", headers=intruder_headers
+    )
+
+    assert response.status_code == 403
+
+
+async def test_delete_cover_admin_can_delete(
+    client: AsyncClient,
+    admin_token: str,
+) -> None:
+    article = await _create_article(client, "cover-deladmin@example.com", "Admin del")
+    owner_headers = _auth_headers(await _login(client, "cover-deladmin@example.com"))
+    await _upload_cover(client, article["id"], headers=owner_headers)
+
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    response = await client.delete(
+        f"/api/v1/articles/{article['id']}/cover", headers=admin_headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["cover_url"] is None
+
+
+async def test_delete_cover_not_found_returns_404(
+    client: AsyncClient,
+) -> None:
+    await _register(client, "cover-delmissing@example.com")
+    headers = _auth_headers(await _login(client, "cover-delmissing@example.com"))
+
+    response = await client.delete("/api/v1/articles/999999/cover", headers=headers)
+
+    assert response.status_code == 404
+
+
+async def test_delete_cover_without_auth_returns_401(
+    client: AsyncClient,
+) -> None:
+    article = await _create_article(client, "cover-delnoauth@example.com", "No auth")
+
+    response = await client.delete(f"/api/v1/articles/{article['id']}/cover")
+
+    assert response.status_code == 401

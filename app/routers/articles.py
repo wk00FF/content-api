@@ -540,6 +540,44 @@ async def upload_article_cover(
     return ArticleResponse.model_validate(article)
 
 
+@router.delete("/{article_id}/cover", response_model=ArticleResponse)
+async def delete_article_cover(
+    article_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> ArticleResponse:
+    article = await get_article_or_404(article_id, db)
+    await _authorize_article_write(article, current_user)
+
+    if article.cover_url:
+        filename = article.cover_url.rsplit("/", 1)[-1]
+        file_path = UPLOAD_DIR / filename
+        file_path.unlink(missing_ok=True)
+
+    article.cover_url = None
+    await db.commit()
+    await db.refresh(article)
+
+    await delete_cache(f"article:{article_id}")
+    await delete_pattern("articles:list:*")
+
+    article = await get_article_or_404(article_id, db)
+    await _apply_like_counts(article, current_user.id, db)
+    await publish_event(
+        "articles",
+        "article_cover_deleted",
+        {
+            "id": article.id,
+            "title": article.title,
+            "slug": article.slug,
+            "cover_url": article.cover_url,
+            "user_id": article.user_id,
+            "updated_at": article.updated_at.isoformat(),
+        },
+    )
+    return ArticleResponse.model_validate(article)
+
+
 @router.delete("/{article_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_article(
     article_id: int,
