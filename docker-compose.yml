@@ -47,7 +47,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
     volumes:
-      - uploads_data:/app/uploads
+      - ./uploads:/app/uploads
+      - uploads_data:/app/uploads_data
 
 volumes:
   pgdata:

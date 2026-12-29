@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import UploadFile, File, HTTPException
 from sqlalchemy import func, select
 
 from app.dependencies import DbSession, get_current_superuser, get_current_user
@@ -13,9 +14,9 @@ from app.schemas.pagination import Page
 from app.schemas.user import UserResponse, UserUpdate
 from app.security import hash_password, verify_password
 
-ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/webp"}
+allowed_types = {"image/png", "image/jpeg", "image/webp"}
 MAX_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
-UPLOAD_DIR = Path("uploads/avatars")
+UPLOAD_DIR = Path("/app/uploads/avatars")
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -138,28 +139,26 @@ async def upload_avatar(
     db: DbSession,
     file: Annotated[UploadFile, File()],
 ) -> UserResponse:
-    if file.content_type not in ALLOWED_CONTENT_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Only image/png, image/jpeg, image/webp are allowed",
-        )
-
-    contents = await file.read()
-    if len(contents) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size must not exceed 2 MB",
-        )
-
-    ext = Path(file.filename or "").suffix.lower() or ".bin"
-    filename = f"{current_user.id}-{uuid.uuid4()}{ext}"
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    file_path = UPLOAD_DIR / filename
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="File name is missing")
+
+    allowed_types = {"image/png", "image/jpeg", "image/webp"}
+    if file.content_type not in allowed_types:
+        raise HTTPException(status_code=415, detail="Only PNG, JPEG, WebP allowed")
+
+    content = await file.read()
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large (max 2MB)")
+
+    ext = file.filename.split(".")[-1].lower()
+    new_filename = f"{current_user.id}-{uuid.uuid4()}.{ext}"
+    file_path = UPLOAD_DIR / new_filename
 
     with open(file_path, "wb") as f:
-        f.write(contents)
+        f.write(content)
 
-    current_user.avatar_url = f"/uploads/avatars/{filename}"
+    current_user.avatar_url = f"/uploads/avatars/{new_filename}"
     await db.commit()
     await db.refresh(current_user)
     return UserResponse.model_validate(current_user)

@@ -23,6 +23,9 @@ COPY entrypoint.sh .
 
 RUN chmod +x entrypoint.sh
 
+# Create uploads directory with proper permissions before running entrypoint
+RUN mkdir -p /app/uploads/avatars && chmod 777 /app/uploads/avatars
+
 RUN useradd --create-home --shell /bin/bash appuser && chown -R appuser:appuser /app
 
 USER appuser
