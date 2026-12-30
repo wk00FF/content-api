@@ -291,8 +291,8 @@ async def test_stop_pubsub_listener_closes_pubsub_on_listener_error(
             return None
 
         async def listen(self):
-            yield  # pragma: no cover
             raise RuntimeError("boom")
+            yield  # pragma: no cover - никогда не итерируется
 
         async def aclose(self) -> None:
             nonlocal closed
