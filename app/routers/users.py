@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import func, select
 
+from app.config import settings
 from app.dependencies import DbSession, get_current_superuser, get_current_user
 from app.events import publish_event
 from app.models.user import User
@@ -15,7 +16,7 @@ from app.security import hash_password, verify_password
 
 allowed_types = {"image/png", "image/jpeg", "image/webp"}
 MAX_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
-UPLOAD_DIR = Path("/app/uploads/avatars")
+UPLOAD_DIR = Path(settings.upload_dir) / "avatars"
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
