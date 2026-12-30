@@ -1,4 +1,4 @@
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 
 from tests.helpers import _auth_headers, _login, _register
 
@@ -25,7 +25,7 @@ async def _upload_cover(
     content: bytes = PNG_BYTES,
     content_type: str = "image/png",
     headers: dict | None = None,
-) -> AsyncClient:
+) -> Response:
     return await client.post(
         f"/api/v1/articles/{article_id}/cover",
         files={"file": (filename, content, content_type)},

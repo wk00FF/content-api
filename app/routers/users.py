@@ -3,7 +3,6 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
-from fastapi import UploadFile, File, HTTPException
 from sqlalchemy import func, select
 
 from app.dependencies import DbSession, get_current_superuser, get_current_user

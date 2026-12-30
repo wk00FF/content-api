@@ -41,14 +41,14 @@ def ws3() -> FakeWebSocket:
 
 @pytest.mark.asyncio
 async def test_connect_adds_to_channel(manager: ConnectionManager, ws1: FakeWebSocket) -> None:
-    await manager.connect(ws1, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
     assert ws1.accepted
     assert ws1 in manager.channels["channel1"]
 
 
 @pytest.mark.asyncio
 async def test_connect_creates_channel(manager: ConnectionManager, ws1: FakeWebSocket) -> None:
-    await manager.connect(ws1, "new_channel")
+    await manager.connect(ws1, "new_channel")  # type: ignore[arg-type]
     assert "new_channel" in manager.channels
 
 
@@ -56,8 +56,8 @@ async def test_connect_creates_channel(manager: ConnectionManager, ws1: FakeWebS
 async def test_disconnect_removes_from_channel(
     manager: ConnectionManager, ws1: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
-    manager.disconnect(ws1, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    manager.disconnect(ws1, "channel1")  # type: ignore[arg-type]
     assert ws1 not in manager.channels.get("channel1", set())
     assert "channel1" not in manager.channels
 
@@ -66,8 +66,8 @@ async def test_disconnect_removes_from_channel(
 async def test_disconnect_cleans_empty_channel(
     manager: ConnectionManager, ws1: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
-    manager.disconnect(ws1, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    manager.disconnect(ws1, "channel1")  # type: ignore[arg-type]
     assert manager.channels == {}
 
 
@@ -75,7 +75,7 @@ async def test_disconnect_cleans_empty_channel(
 async def test_disconnect_nonexistent_channel(
     manager: ConnectionManager, ws1: FakeWebSocket
 ) -> None:
-    manager.disconnect(ws1, "no_channel")
+    manager.disconnect(ws1, "no_channel")  # type: ignore[arg-type]
     assert manager.channels == {}
 
 
@@ -83,8 +83,8 @@ async def test_disconnect_nonexistent_channel(
 async def test_broadcast_sends_to_all_in_channel(
     manager: ConnectionManager, ws1: FakeWebSocket, ws2: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
-    await manager.connect(ws2, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    await manager.connect(ws2, "channel1")  # type: ignore[arg-type]
     message = {"type": "test", "data": {}}
     await manager.broadcast("channel1", message)
     assert ws1.sent == [message]
@@ -95,8 +95,8 @@ async def test_broadcast_sends_to_all_in_channel(
 async def test_broadcast_not_sent_to_other_channel(
     manager: ConnectionManager, ws1: FakeWebSocket, ws2: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
-    await manager.connect(ws2, "channel2")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    await manager.connect(ws2, "channel2")  # type: ignore[arg-type]
     message = {"type": "test", "data": {}}
     await manager.broadcast("channel1", message)
     assert ws1.sent == [message]
@@ -110,9 +110,9 @@ async def test_broadcast_removes_dead_connection(
     async def boom(_data: dict) -> None:
         raise RuntimeError("dead")
 
-    ws2.send_json = boom  # type: ignore[method-assign]
-    await manager.connect(ws1, "channel1")
-    await manager.connect(ws2, "channel1")
+    ws2.send_json = boom  # type: ignore[assignment]
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    await manager.connect(ws2, "channel1")  # type: ignore[arg-type]
     await manager.broadcast("channel1", {"type": "test", "data": {}})
     assert ws1 in manager.channels["channel1"]
     assert ws2 not in manager.channels["channel1"]
