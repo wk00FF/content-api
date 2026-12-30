@@ -40,6 +40,7 @@ services:
       DEBUG: ${DEBUG:-false}
       API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
       REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /app/uploads
     depends_on:
       db:
         condition: service_healthy

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     admin_password: str | None = None
     cors_origins: list[str] = ["*"]
     redis_url: str = "redis://localhost:6379/0"
+    upload_dir: str = "uploads"
 
     @model_validator(mode="after")
     def _validate_production_secret(self) -> "Settings":

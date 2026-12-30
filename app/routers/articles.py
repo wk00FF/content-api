@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.cache import delete_cache, delete_pattern, get_cache, set_cache
+from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_user_optional
 from app.events import publish_event
@@ -32,7 +33,7 @@ router = APIRouter(prefix="/articles", tags=["Articles"])
 
 ALLOWED_COVER_TYPES = {"image/png", "image/jpeg", "image/webp"}
 MAX_COVER_SIZE = 5 * 1024 * 1024  # 5 MB
-UPLOAD_DIR = Path("/app/uploads/covers")
+UPLOAD_DIR = Path(settings.upload_dir) / "covers"
 
 
 async def _authorize_article_write(

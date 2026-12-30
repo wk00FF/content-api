@@ -56,8 +56,8 @@ app.include_router(comments_router, prefix=settings.api_v1_prefix)
 app.include_router(users_router, prefix=settings.api_v1_prefix)
 app.include_router(ws_router)
 
-# Mount uploads with absolute path
-UPLOAD_DIR = Path("/app/uploads")
+# Mount uploads with configurable path
+UPLOAD_DIR = Path(settings.upload_dir)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
