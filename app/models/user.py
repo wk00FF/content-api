@@ -29,7 +29,7 @@ class User(Base):
     )
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True, default=None)
     articles: Mapped[list[Article]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
+        back_populates="user", passive_deletes=True
     )
     comments: Mapped[list[Comment]] = relationship(back_populates="user")
     likes: Mapped[list[Like]] = relationship(back_populates="user", cascade="all, delete-orphan")

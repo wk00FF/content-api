@@ -22,5 +22,5 @@ class Category(Base):
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
     articles: Mapped[list[Article]] = relationship(
-        back_populates="category", cascade="all, delete-orphan"
+        back_populates="category", passive_deletes=True
     )
