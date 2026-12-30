@@ -1,14 +1,18 @@
+import builtins
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.main import app
 from app.models.article import Article
 from tests.helpers import _auth_headers, _login, _register
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n"
+
+COVER_DIR = Path(settings.upload_dir) / "covers"
 
 
 async def _create_article(client: AsyncClient, email: str, title: str) -> dict:
@@ -134,6 +138,76 @@ async def test_upload_cover_too_large_returns_413(
     )
 
     assert response.status_code == 413
+
+
+async def test_upload_cover_exactly_5mb_returns_200(
+    client: AsyncClient,
+) -> None:
+    article = await _create_article(client, "cover-exact@example.com", "Exact 5MB")
+    headers = _auth_headers(await _login(client, "cover-exact@example.com"))
+
+    exact_content = b"x" * (5 * 1024 * 1024)
+    response = await _upload_cover(
+        client,
+        article["id"],
+        content=exact_content,
+        content_type="image/png",
+        headers=headers,
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["cover_url"].startswith("/uploads/covers/")
+
+    file_path = _cover_path(data["cover_url"])
+    assert file_path.exists()
+    assert file_path.stat().st_size == 5 * 1024 * 1024
+
+
+async def test_upload_cover_disk_write_error_removes_partial_file(
+    client: AsyncClient,
+    monkeypatch,
+) -> None:
+    article = await _create_article(
+        client, "cover-diskerr@example.com", "Disk error"
+    )
+    headers = _auth_headers(await _login(client, "cover-diskerr@example.com"))
+
+    class FailingWriter:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def write(self, data: bytes) -> int:
+            raise OSError("disk write failed")
+
+    original_open = builtins.open
+
+    def fake_open(file, mode="r", *args, **kwargs):
+        if mode == "wb" and str(file).endswith(".png"):
+            return FailingWriter()
+        return original_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+
+    before = set(COVER_DIR.glob(f"{article['id']}-*.png")) if COVER_DIR.exists() else set()
+
+    try:
+        await _upload_cover(
+            client,
+            article["id"],
+            content=PNG_BYTES,
+            content_type="image/png",
+            headers=headers,
+        )
+    except OSError:
+        pass
+
+    # Aucun fichier partiel ne doit rester sur le disque.
+    after = set(COVER_DIR.glob(f"{article['id']}-*.png")) if COVER_DIR.exists() else set()
+    assert after == before, f"Partial files remain: {after - before}"
 
 
 async def test_upload_cover_non_owner_returns_403(
@@ -381,7 +455,11 @@ async def test_upload_cover_commit_failure_keeps_old_file(
             headers = _auth_headers(await _login(client, "cover-fail@example.com"))
 
             first_upload = await _upload_cover(
-                client, article["id"], filename="cover1.png", content=PNG_BYTES
+                client,
+                article["id"],
+                filename="cover1.png",
+                content=PNG_BYTES,
+                headers=headers,
             )
             assert first_upload.status_code == 200
             first_cover_url = first_upload.json()["cover_url"]
@@ -396,7 +474,11 @@ async def test_upload_cover_commit_failure_keeps_old_file(
             monkeypatch.setattr(test_session, "commit", failing_commit)
 
             response = await _upload_cover(
-                client, article["id"], filename="cover2.png", content=PNG_BYTES
+                client,
+                article["id"],
+                filename="cover2.png",
+                content=PNG_BYTES,
+                headers=headers,
             )
 
             assert response.status_code == 500
