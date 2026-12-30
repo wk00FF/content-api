@@ -518,11 +518,19 @@ async def upload_article_cover(
     article = await get_article_or_404(article_id, db)
     await _authorize_article_write(article, current_user)
 
+    old_cover_url = article.cover_url
+
     cover_url = await _save_cover(article_id, file)
 
     article.cover_url = cover_url
     await db.commit()
     await db.refresh(article)
+
+    # Удаляем старый файл с диска только после успешного коммита транзакции.
+    if old_cover_url and old_cover_url != cover_url:
+        filename = old_cover_url.rsplit("/", 1)[-1]
+        file_path = UPLOAD_DIR / filename
+        file_path.unlink(missing_ok=True)
 
     await delete_cache(f"article:{article_id}")
     await delete_pattern("articles:list:*")

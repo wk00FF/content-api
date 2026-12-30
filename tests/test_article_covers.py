@@ -1,5 +1,11 @@
-from httpx import AsyncClient, Response
+from pathlib import Path
 
+from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.main import app
+from app.models.article import Article
 from tests.helpers import _auth_headers, _login, _register
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n"
@@ -294,3 +300,114 @@ async def test_delete_cover_without_auth_returns_401(
     response = await client.delete(f"/api/v1/articles/{article['id']}/cover")
 
     assert response.status_code == 401
+
+
+def _cover_path(cover_url: str) -> Path:
+    return Path("uploads/covers") / cover_url.rsplit("/", 1)[-1]
+
+
+async def _override_get_db_for_session(test_session: AsyncSession):
+    async def override_get_db():
+        yield test_session
+
+    app.dependency_overrides[get_db] = override_get_db
+
+
+async def test_upload_cover_replaces_and_deletes_old_file(
+    client: AsyncClient,
+    test_session: AsyncSession,
+) -> None:
+    article = await _create_article(client, "cover-replace@example.com", "Replace cover")
+    headers = _auth_headers(await _login(client, "cover-replace@example.com"))
+
+    first_upload = await _upload_cover(
+        client, article["id"], filename="cover1.png", content=PNG_BYTES, headers=headers
+    )
+    assert first_upload.status_code == 200
+    first_cover_url = first_upload.json()["cover_url"]
+    file_path = _cover_path(first_cover_url)
+    assert file_path.exists()
+
+    second_upload = await _upload_cover(
+        client, article["id"], filename="cover2.png", content=PNG_BYTES, headers=headers
+    )
+    assert second_upload.status_code == 200
+    second_cover_url = second_upload.json()["cover_url"]
+    assert second_cover_url != first_cover_url
+
+    # старый файл удалён
+    assert not file_path.exists()
+    # новый файл существует и доступен по static
+    new_file_path = _cover_path(second_cover_url)
+    assert new_file_path.exists()
+    file_response = await client.get(second_cover_url)
+    assert file_response.status_code == 200
+    assert file_response.content == PNG_BYTES
+
+    article_in_db = await test_session.get(Article, article["id"])
+    assert article_in_db is not None
+    assert article_in_db.cover_url == second_cover_url
+
+
+async def test_upload_cover_without_old_cover_keeps_working(
+    client: AsyncClient,
+) -> None:
+    article = await _create_article(
+        client, "cover-no-old@example.com", "No old cover"
+    )
+    headers = _auth_headers(await _login(client, "cover-no-old@example.com"))
+
+    response = await _upload_cover(client, article["id"], headers=headers)
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["cover_url"] is not None
+    file_path = _cover_path(data["cover_url"])
+    assert file_path.exists()
+
+
+async def test_upload_cover_commit_failure_keeps_old_file(
+    test_session: AsyncSession,
+    monkeypatch,
+) -> None:
+    await _override_get_db_for_session(test_session)
+
+    try:
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            article = await _create_article(
+                client, "cover-fail@example.com", "Fail cover"
+            )
+            headers = _auth_headers(await _login(client, "cover-fail@example.com"))
+
+            first_upload = await _upload_cover(
+                client, article["id"], filename="cover1.png", content=PNG_BYTES
+            )
+            assert first_upload.status_code == 200
+            first_cover_url = first_upload.json()["cover_url"]
+            file_path = _cover_path(first_cover_url)
+            assert file_path.exists()
+
+            original_commit = test_session.commit
+
+            async def failing_commit() -> None:
+                raise RuntimeError("commit failed")
+
+            monkeypatch.setattr(test_session, "commit", failing_commit)
+
+            response = await _upload_cover(
+                client, article["id"], filename="cover2.png", content=PNG_BYTES
+            )
+
+            assert response.status_code == 500
+            # старый файл остался нетронутым
+            assert file_path.exists()
+
+            monkeypatch.setattr(test_session, "commit", original_commit)
+            await test_session.rollback()
+
+            article_in_db = await test_session.get(Article, article["id"])
+            assert article_in_db is not None
+            assert article_in_db.cover_url == first_cover_url
+    finally:
+        app.dependency_overrides.clear()
