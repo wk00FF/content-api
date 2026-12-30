@@ -291,6 +291,7 @@ async def test_stop_pubsub_listener_closes_pubsub_on_listener_error(
             return None
 
         async def listen(self):
+            yield  # pragma: no cover
             raise RuntimeError("boom")
 
         async def aclose(self) -> None:
@@ -342,10 +343,38 @@ async def test_stop_pubsub_listener_no_double_close(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.asyncio
+async def test_pubsub_closed_on_subscribe_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """При ошибке psubscribe созданный PubSub закрывается ровно один раз."""
+    import app.events as events
+
+    close_count = 0
+
+    class FakePubSub:
+        async def psubscribe(self, pattern: str) -> None:
+            raise RuntimeError("subscribe failed")
+
+        async def aclose(self) -> None:
+            nonlocal close_count
+            close_count += 1
+
+    def fake_pubsub():
+        return FakePubSub()
+
+    monkeypatch.setattr(events.cache.redis_client, "pubsub", fake_pubsub)
+
+    task = await events.start_pubsub_listener()
+    assert task is None
+    assert close_count == 1
+
+
+@pytest.mark.asyncio
 async def test_lifespan_closes_redis(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lifespan приложения должен закрыть redis_client при завершении."""
-    from app import main
     from fastapi import FastAPI
+
+    from app import main
 
     closed = False
 

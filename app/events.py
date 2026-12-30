@@ -19,6 +19,7 @@ async def publish_event(channel: str, event_type: str, data: dict) -> None:
 
 async def start_pubsub_listener() -> asyncio.Task | None:
     """Запускает фоновую задачу прослушивания Redis Pub/Sub."""
+    pubsub = None
     try:
         pubsub = cache.redis_client.pubsub()
         await pubsub.psubscribe("ws:*")
@@ -27,6 +28,11 @@ async def start_pubsub_listener() -> asyncio.Task | None:
         return task
     except Exception:
         logger.warning("Redis pubsub listener failed to start", exc_info=True)
+        if pubsub is not None:
+            try:
+                await pubsub.aclose()
+            except Exception:
+                logger.exception("PubSub close error")
         return None
 
 
