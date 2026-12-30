@@ -595,9 +595,14 @@ async def delete_article(
         file_path = UPLOAD_DIR / filename
         file_path.unlink(missing_ok=True)
 
-    await delete_cache(f"article:{article_id}")
-    await delete_pattern("articles:list:*")
+    # Сначала удаляем в БД (каскад FK удалит комментарии любой вложенности и лайки),
+    # затем чистим кэш — чтобы не было рассинхрона при ошибке коммита.
     await db.delete(article)
     await db.commit()
+
+    await delete_cache(f"article:{article_id}")
+    await delete_pattern("articles:list:*")
+    await delete_pattern("comments:list:*")
+    await delete_pattern("comment:*")
     await publish_event("articles", "article_deleted", {"id": article_id})
     await publish_event(f"article:{article_id}", "article_deleted", {"id": article_id})

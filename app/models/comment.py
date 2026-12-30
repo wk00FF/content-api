@@ -48,7 +48,12 @@ class Comment(Base):
         foreign_keys=[parent_id],
         back_populates="parent",
         cascade="all, delete-orphan",
+        passive_deletes=True,
     )
-    likes: Mapped[list[Like]] = relationship(back_populates="comment", cascade="all, delete-orphan")
+    likes: Mapped[list[Like]] = relationship(
+        back_populates="comment",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     likes_count: int = 0
     is_liked: bool = False

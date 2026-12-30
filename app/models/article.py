@@ -43,8 +43,14 @@ class Article(Base):
     user: Mapped[User] = relationship(back_populates="articles")
     tags: Mapped[list[Tag]] = relationship(secondary=article_tags, back_populates="articles")
     comments: Mapped[list[Comment]] = relationship(
-        back_populates="article", cascade="all, delete-orphan"
+        back_populates="article",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
-    likes: Mapped[list[Like]] = relationship(back_populates="article", cascade="all, delete-orphan")
+    likes: Mapped[list[Like]] = relationship(
+        back_populates="article",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     likes_count: int = 0
     is_liked: bool = False
