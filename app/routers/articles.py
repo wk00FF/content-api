@@ -56,13 +56,6 @@ async def _save_cover(
             detail="Only PNG, JPEG, WebP allowed",
         )
 
-    content = await file.read()
-    if len(content) > MAX_COVER_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="File too large (max 5MB)",
-        )
-
     ext = (Path(file.filename or "").suffix.lstrip(".")).lower() or "png"
     if ext not in {"png", "jpg", "jpeg", "webp"}:
         ext = "png"
@@ -73,8 +66,23 @@ async def _save_cover(
     new_filename = f"{article_id}-{uuid.uuid4()}.{ext}"
     file_path = UPLOAD_DIR / new_filename
 
-    with open(file_path, "wb") as f:
-        f.write(content)
+    try:
+        with open(file_path, "wb") as f:
+            total = 0
+            while True:
+                chunk = await file.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_COVER_SIZE:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail="File too large (max 5MB)",
+                    )
+                f.write(chunk)
+    except Exception:
+        file_path.unlink(missing_ok=True)
+        raise
 
     return f"/uploads/covers/{new_filename}"
 
