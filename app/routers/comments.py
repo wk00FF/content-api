@@ -12,7 +12,7 @@ from app.database import get_db
 from app.dependencies import get_current_user, get_current_user_optional
 from app.events import publish_event
 from app.models import Article, Comment, Like, User
-from app.schemas.comment import CommentCreate, CommentResponse, ReplyCreate
+from app.schemas.comment import CommentCreate, CommentResponse, CommentUpdate, ReplyCreate
 from app.schemas.like import LikeResponse
 from app.schemas.pagination import Page
 
@@ -171,7 +171,7 @@ async def get_comment(
 @router.put("/{comment_id}", response_model=CommentResponse)
 async def update_comment(
     comment_id: int,
-    comment_in: CommentCreate,
+    comment_in: CommentUpdate,
     current_user: Annotated[User, Depends(get_current_user)],
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> CommentResponse:
@@ -183,7 +183,6 @@ async def update_comment(
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
     comment.text = comment_in.text
-    comment.article_id = comment_in.article_id
 
     await db.commit()
     comment = await db.scalar(

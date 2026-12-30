@@ -12,6 +12,10 @@ class CommentCreate(BaseModel):
     article_id: int
 
 
+class CommentUpdate(BaseModel):
+    text: str = Field(min_length=1)
+
+
 class ReplyCreate(BaseModel):
     text: str = Field(min_length=1)
 
