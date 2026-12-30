@@ -299,9 +299,35 @@ async def delete_comment(
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
     article_id = comment.article_id
+
+    # Собираем всю ветку: родитель + все потомки на любых уровнях вложенности.
+    to_delete_ids: list[int] = [comment_id]
+    frontier: list[int] = [comment_id]
+    while frontier:
+        result = await db.execute(
+            select(Comment.id).where(Comment.parent_id.in_(frontier))
+        )
+        children = list(result.scalars().all())
+        if not children:
+            break
+        to_delete_ids.extend(children)
+        frontier = children
+
+    # Удаляем корень — FK CASCADE (parent_id, root_id) и ORM cascade
+    # удаляют всю ветку в БД.
     await db.delete(comment)
     await db.commit()
-    await publish_event(f"article:{article_id}", "comment_deleted", {"id": comment_id})
+
+    # Очистка кэша для каждого удалённого комментария.
+    for cid in to_delete_ids:
+        await delete_cache(f"comment:{cid}")
+    await delete_pattern("comments:list:*")
+
+    # Публикация события удаления для каждого узла ветки.
+    for cid in to_delete_ids:
+        await publish_event(
+            f"article:{article_id}", "comment_deleted", {"id": cid}
+        )
 
 
 @router.post(
