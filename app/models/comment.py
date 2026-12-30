@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models import Article
@@ -37,6 +37,12 @@ class Comment(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
+    __table_args__ = (
+        Index("ix_comments_article_id", "article_id"),
+        Index("ix_comments_parent_id", "parent_id"),
+        Index("ix_comments_root_id", "root_id"),
+    )
+
     article: Mapped[Article] = relationship(back_populates="comments")
     user: Mapped[User] = relationship(back_populates="comments")
     parent: Mapped[Comment] = relationship(
