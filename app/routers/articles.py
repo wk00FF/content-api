@@ -589,6 +589,12 @@ async def delete_article(
     if article.user_id != current_user.id and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
+    # Удаление файла обложки, если есть
+    if article.cover_url:
+        filename = article.cover_url.rsplit("/", 1)[-1]
+        file_path = UPLOAD_DIR / filename
+        file_path.unlink(missing_ok=True)
+
     await delete_cache(f"article:{article_id}")
     await delete_pattern("articles:list:*")
     await db.delete(article)
