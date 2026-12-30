@@ -565,3 +565,31 @@ async def test_combined_category_search_sort(
     assert data["total"] == 1
     assert len(data["items"]) == 1
     assert data["items"][0]["title"] == "Python in Tech"
+
+
+@pytest.mark.asyncio
+async def test_articles_cache_respects_limit(client: AsyncClient) -> None:
+    headers_user = {"Authorization": "Bearer dummy"}
+    # create 3 articles via admin? Use regular token fixture not available here; register
+    await _register(client, "cache_limit@example.com")
+    tokens = await _login(client, "cache_limit@example.com")
+    headers = _auth_headers(tokens)
+
+    for i in range(3):
+        r = await client.post(
+            "/api/v1/articles/",
+            json={"title": f"Cache Article {i}", "content": f"content {i}"},
+            headers=headers,
+        )
+        assert r.status_code == 201
+
+    # First request with limit=1 caches result for limit=1
+    r1 = await client.get("/api/v1/articles/?limit=1")
+    assert r1.status_code == 200
+    assert len(r1.json()["items"]) == 1
+
+    # Second request with limit=2 must NOT reuse limit=1 cache
+    r2 = await client.get("/api/v1/articles/?limit=2")
+    assert r2.status_code == 200
+    assert len(r2.json()["items"]) == 2
+    assert r2.json()["limit"] == 2

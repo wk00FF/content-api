@@ -241,7 +241,7 @@ async def list_articles(
     )
 
     if is_default_list:
-        cached = await get_cache("articles:list:default")
+        cached = await get_cache(f"articles:list:default:{limit}")
         if cached is not None:
             page = Page[ArticleResponse].model_validate_json(cached)
             if current_user is not None:
@@ -288,7 +288,7 @@ async def list_articles(
     )
 
     if is_default_list:
-        await set_cache("articles:list:default", page.model_dump_json(), expire=60)
+        await set_cache(f"articles:list:default:{limit}", page.model_dump_json(), expire=60)
 
     return page
 
