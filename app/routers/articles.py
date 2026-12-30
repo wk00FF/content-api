@@ -224,9 +224,6 @@ async def list_articles(
             )
         )
 
-    count_stmt = select(func.count()).select_from(Article).where(*filters)
-    total = (await db.execute(count_stmt)).scalar_one()
-
     sort_column = getattr(Article, sort_by)
     sort_expr = sort_column.asc() if order == "asc" else sort_column.desc()
 

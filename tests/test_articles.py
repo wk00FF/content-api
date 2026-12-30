@@ -3,6 +3,7 @@ import asyncio
 import pytest
 from httpx import AsyncClient
 
+from app.cache import delete_cache
 from tests.helpers import _auth_headers, _login, _register
 
 
@@ -657,3 +658,67 @@ async def test_is_liked_isolation_between_users_and_anonymous(client: AsyncClien
     by_id = {item["id"]: item["is_liked"] for item in data_a_again["items"]}
     assert by_id[article_a_id] is True
     assert by_id[article_b_id] is False
+
+
+@pytest.fixture
+async def count_articles_queries(monkeypatch):
+    """Считает вызовы COUNT(*) по таблице статей в AsyncSession.execute."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    execute_calls: list[int] = []
+
+    original_execute = AsyncSession.execute
+
+    async def counting(self, statement, *args, **kwargs):
+        statement_str = str(statement)
+        if "count" in statement_str.lower() and "article" in statement_str.lower():
+            execute_calls.append(1)
+        return await original_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", counting)
+
+    def _reset():
+        execute_calls.clear()
+
+    def _calls():
+        return len(execute_calls)
+
+    return _reset, _calls
+
+
+@pytest.mark.asyncio
+async def test_list_articles_default_cache_hit_skips_count(
+    client: AsyncClient, regular_token: str, count_articles_queries
+) -> None:
+    """На cache hit для default list COUNT(*) не выполняется."""
+    headers = _auth_headers({"access_token": regular_token})
+
+    # первичный запрос — обязателен, чтобы создать кэш default list
+    r = await client.get("/api/v1/articles/", headers=headers)
+    assert r.status_code == 200
+
+    reset, calls = count_articles_queries
+    reset()
+    r = await client.get("/api/v1/articles/", headers=headers)
+    assert r.status_code == 200
+    # COUNT(*) должен не выполняться; допускается только запрос за лайки текущего
+    # пользователя (SELECT like.article_id).
+    assert calls() == 0
+
+
+@pytest.mark.asyncio
+async def test_list_articles_default_cache_miss_counts_once(
+    client: AsyncClient, regular_token: str, count_articles_queries
+) -> None:
+    """На cache miss для default list COUNT(*) выполняется ровно один раз."""
+    headers = _auth_headers({"access_token": regular_token})
+
+    # гарантируем отсутствие кэша перед первым запросом
+    await delete_cache("articles:list:default:20")
+
+    reset, calls = count_articles_queries
+    reset()
+    r = await client.get("/api/v1/articles/", headers=headers)
+    assert r.status_code == 200
+    # COUNT(*) выполняется ровно один раз (единственный появление в запросе).
+    assert calls() == 1
