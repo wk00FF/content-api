@@ -222,3 +222,146 @@ async def test_publish_event_survives_redis_failure(
         headers=headers,
     )
     assert r.status_code == 201
+
+
+# --- Тесты закрытия Redis-ресурсов при shutdown ---
+
+
+@pytest.mark.asyncio
+async def test_close_redis_closes_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """close_redis должен вызвать aclose у глобального redis_client."""
+    from app import cache
+
+    closed = False
+    original_aclose = cache.redis_client.aclose
+
+    async def fake_aclose() -> None:
+        nonlocal closed
+        closed = True
+        await original_aclose()
+
+    monkeypatch.setattr(cache.redis_client, "aclose", fake_aclose)
+
+    await cache.close_redis()
+    assert closed is True
+
+
+@pytest.mark.asyncio
+async def test_stop_pubsub_listener_closes_pubsub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """После остановки listener PubSub-объект должен быть закрыт."""
+    import app.events as events
+
+    closed = False
+
+    class FakePubSub:
+        async def psubscribe(self, pattern: str) -> None:
+            return None
+
+        async def listen(self):
+            if False:
+                yield  # pragma: no cover - никогда не итерируется
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    def fake_pubsub():
+        return FakePubSub()
+
+    monkeypatch.setattr(events.cache.redis_client, "pubsub", fake_pubsub)
+
+    task = await events.start_pubsub_listener()
+    assert task is not None
+    await events.stop_pubsub_listener(task)
+    assert closed is True
+    assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_stop_pubsub_listener_closes_pubsub_on_listener_error(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PubSub закрывается даже если прослушивание упало с ошибкой."""
+    import app.events as events
+
+    closed = False
+
+    class FakePubSub:
+        async def psubscribe(self, pattern: str) -> None:
+            return None
+
+        async def listen(self):
+            raise RuntimeError("boom")
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    def fake_pubsub():
+        return FakePubSub()
+
+    monkeypatch.setattr(events.cache.redis_client, "pubsub", fake_pubsub)
+
+    task = await events.start_pubsub_listener()
+    assert task is not None
+    await asyncio.sleep(0.05)  # дать задаче упасть
+    await events.stop_pubsub_listener(task)
+    assert closed is True
+    assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_stop_pubsub_listener_no_double_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Повторная остановка не должна приводить к повторному закрытию."""
+    import app.events as events
+
+    close_count = 0
+
+    class FakePubSub:
+        async def psubscribe(self, pattern: str) -> None:
+            return None
+
+        async def listen(self):
+            if False:
+                yield  # pragma: no cover
+
+        async def aclose(self) -> None:
+            nonlocal close_count
+            close_count += 1
+
+    def fake_pubsub():
+        return FakePubSub()
+
+    monkeypatch.setattr(events.cache.redis_client, "pubsub", fake_pubsub)
+
+    task = await events.start_pubsub_listener()
+    assert task is not None
+    await events.stop_pubsub_listener(task)
+    await events.stop_pubsub_listener(task)  # повторная остановка same task
+    assert close_count == 1
+
+
+@pytest.mark.asyncio
+async def test_lifespan_closes_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lifespan приложения должен закрыть redis_client при завершении."""
+    from app import main
+    from fastapi import FastAPI
+
+    closed = False
+
+    async def fake_close_redis() -> None:
+        nonlocal closed
+        closed = True
+
+    monkeypatch.setattr(main, "close_redis", fake_close_redis)
+
+    async def empty_lifespan(app: FastAPI):
+        yield
+
+    test_app = FastAPI(lifespan=empty_lifespan)
+
+    # Используем реальный lifespan main.lifespan, но подменяем close_redis.
+    async with main.lifespan(test_app):
+        pass
+
+    assert closed is True

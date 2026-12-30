@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from app.cache import close_redis
 from app.config import settings
 from app.database import AsyncSessionLocal, engine
 from app.events import start_pubsub_listener, stop_pubsub_listener
@@ -21,6 +23,8 @@ from app.routers.users import router as users_router
 from app.startup import create_admin_if_not_exists
 from app.ws import router as ws_router
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -32,7 +36,17 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as db:
         await create_admin_if_not_exists(db)
     yield
-    await stop_pubsub_listener(pubsub_task)
+    # 1. Остановить фоновую задачу PubSub (в её finally закроется PubSub-объект).
+    try:
+        await stop_pubsub_listener(pubsub_task)
+    except Exception:
+        logger.exception("PubSub listener stop failed")
+    # 2. Закрыть глобальный Redis-клиент — даже если остановка listener упала.
+    try:
+        await close_redis()
+    except Exception:
+        logger.exception("Redis close failed")
+    # 3. Освободить пул соединений SQLAlchemy.
     await engine.dispose()
 
 

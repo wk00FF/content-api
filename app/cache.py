@@ -9,6 +9,11 @@ logger = logging.getLogger(__name__)
 redis_client = redis.from_url(settings.redis_url, decode_responses=True)
 
 
+async def close_redis() -> None:
+    """Закрывает глобальный Redis-клиент."""
+    await redis_client.aclose()
+
+
 async def get_cache(key: str) -> str | None:
     try:
         return await redis_client.get(key)

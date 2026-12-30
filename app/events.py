@@ -44,6 +44,8 @@ async def _listen(pubsub) -> None:
         raise
     except Exception:
         logger.exception("PubSub listener error")
+    finally:
+        await pubsub.aclose()
 
 
 async def stop_pubsub_listener(task: asyncio.Task | None) -> None:
@@ -55,3 +57,5 @@ async def stop_pubsub_listener(task: asyncio.Task | None) -> None:
         await task
     except asyncio.CancelledError:
         pass
+    except Exception:
+        logger.exception("PubSub listener stop error")
