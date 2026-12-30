@@ -23,6 +23,7 @@ async def start_pubsub_listener() -> asyncio.Task | None:
         pubsub = cache.redis_client.pubsub()
         await pubsub.psubscribe("ws:*")
         task = asyncio.create_task(_listen(pubsub))
+        task._pubsub = pubsub  # type: ignore[attr-defined]
         return task
     except Exception:
         logger.warning("Redis pubsub listener failed to start", exc_info=True)
@@ -45,17 +46,38 @@ async def _listen(pubsub) -> None:
     except Exception:
         logger.exception("PubSub listener error")
     finally:
-        await pubsub.aclose()
+        try:
+            await pubsub.aclose()
+        except Exception:
+            logger.exception("PubSub close error")
+        try:
+            pubsub._closed = True
+        except Exception:
+            pass
 
 
 async def stop_pubsub_listener(task: asyncio.Task | None) -> None:
     """Останавливает задачу прослушивания Redis Pub/Sub."""
     if task is None:
         return
+    if getattr(task, "_stopped", False):
+        return
+    pubsub = getattr(task, "_pubsub", None)
     task.cancel()
     try:
         await task
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, Exception):
         pass
+    if pubsub is not None and not getattr(pubsub, "_closed", False):
+        try:
+            await pubsub.aclose()
+        except Exception:
+            logger.exception("PubSub close error")
+        try:
+            pubsub._closed = True
+        except Exception:
+            pass
+    try:
+        task._stopped = True
     except Exception:
-        logger.exception("PubSub listener stop error")
+        pass
