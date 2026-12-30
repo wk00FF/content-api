@@ -556,14 +556,16 @@ async def delete_article_cover(
     article = await get_article_or_404(article_id, db)
     await _authorize_article_write(article, current_user)
 
-    if article.cover_url:
-        filename = article.cover_url.rsplit("/", 1)[-1]
-        file_path = UPLOAD_DIR / filename
-        file_path.unlink(missing_ok=True)
-
+    cover_url = article.cover_url
     article.cover_url = None
     await db.commit()
     await db.refresh(article)
+
+    # Удаляем файл с диска только после успешного коммита транзакции.
+    if cover_url:
+        filename = cover_url.rsplit("/", 1)[-1]
+        file_path = UPLOAD_DIR / filename
+        file_path.unlink(missing_ok=True)
 
     await delete_cache(f"article:{article_id}")
     await delete_pattern("articles:list:*")
@@ -596,16 +598,18 @@ async def delete_article(
     if article.user_id != current_user.id and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="Not enough permissions")
 
-    # Удаление файла обложки, если есть
-    if article.cover_url:
-        filename = article.cover_url.rsplit("/", 1)[-1]
-        file_path = UPLOAD_DIR / filename
-        file_path.unlink(missing_ok=True)
+    cover_url = article.cover_url
 
     # Сначала удаляем в БД (каскад FK удалит комментарии любой вложенности и лайки),
     # затем чистим кэш — чтобы не было рассинхрона при ошибке коммита.
     await db.delete(article)
     await db.commit()
+
+    # Удаляем файл обложки только после успешного коммита транзакции.
+    if cover_url:
+        filename = cover_url.rsplit("/", 1)[-1]
+        file_path = UPLOAD_DIR / filename
+        file_path.unlink(missing_ok=True)
 
     await delete_cache(f"article:{article_id}")
     await delete_pattern("articles:list:*")

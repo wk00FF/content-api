@@ -569,7 +569,6 @@ async def test_combined_category_search_sort(
 
 @pytest.mark.asyncio
 async def test_articles_cache_respects_limit(client: AsyncClient) -> None:
-    headers_user = {"Authorization": "Bearer dummy"}
     # create 3 articles via admin? Use regular token fixture not available here; register
     await _register(client, "cache_limit@example.com")
     tokens = await _login(client, "cache_limit@example.com")
