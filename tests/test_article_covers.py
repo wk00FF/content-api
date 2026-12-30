@@ -173,7 +173,13 @@ async def test_upload_cover_disk_write_error_removes_partial_file(
     )
     headers = _auth_headers(await _login(client, "cover-diskerr@example.com"))
 
+    original_open = builtins.open
+
     class FailingWriter:
+        def __init__(self, file_path: str):
+            self._file_path = file_path
+            self._written = False
+
         def __enter__(self):
             return self
 
@@ -181,13 +187,16 @@ async def test_upload_cover_disk_write_error_removes_partial_file(
             return False
 
         def write(self, data: bytes) -> int:
+            if not self._written:
+                self._written = True
+                # Сначала реально пишем часть данных на диск
+                with original_open(self._file_path, "wb") as f:
+                    f.write(data)
             raise OSError("disk write failed")
-
-    original_open = builtins.open
 
     def fake_open(file, mode="r", *args, **kwargs):
         if mode == "wb" and str(file).endswith(".png"):
-            return FailingWriter()
+            return FailingWriter(file_path=str(file))
         return original_open(file, mode, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", fake_open)
