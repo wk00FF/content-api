@@ -593,3 +593,68 @@ async def test_articles_cache_respects_limit(client: AsyncClient) -> None:
     assert r2.status_code == 200
     assert len(r2.json()["items"]) == 2
     assert r2.json()["limit"] == 2
+
+
+@pytest.mark.asyncio
+async def test_is_liked_isolation_between_users_and_anonymous(client: AsyncClient) -> None:
+    # регистрируем двух пользователей
+    await _register(client, "user_a@example.com")
+    tokens_a = await _login(client, "user_a@example.com")
+    headers_a = _auth_headers(tokens_a)
+
+    await _register(client, "user_b@example.com")
+    tokens_b = await _login(client, "user_b@example.com")
+    headers_b = _auth_headers(tokens_b)
+
+    # оба создают статьи
+    r = await client.post(
+        "/api/v1/articles/", json={"title": "A article", "content": "c"}, headers=headers_a
+    )
+    assert r.status_code == 201
+    article_a_id = r.json()["id"]
+
+    r = await client.post(
+        "/api/v1/articles/", json={"title": "B article", "content": "c"}, headers=headers_b
+    )
+    assert r.status_code == 201
+    article_b_id = r.json()["id"]
+
+    # user_a лайкает свою статью
+    r = await client.post(f"/api/v1/articles/{article_a_id}/like", headers=headers_a)
+    assert r.status_code == 200
+
+    # user_b лайкает свою статью
+    r = await client.post(f"/api/v1/articles/{article_b_id}/like", headers=headers_b)
+    assert r.status_code == 200
+
+    # user_a запрашивает список: его статья is_liked=True, статья user_b — False
+    r = await client.get("/api/v1/articles/", headers=headers_a)
+    assert r.status_code == 200
+    data_a = r.json()
+    by_id = {item["id"]: item["is_liked"] for item in data_a["items"]}
+    assert by_id[article_a_id] is True
+    assert by_id[article_b_id] is False
+
+    # user_b запрашивает список: его статья is_liked=True, статья user_a — False
+    r = await client.get("/api/v1/articles/", headers=headers_b)
+    assert r.status_code == 200
+    data_b = r.json()
+    by_id = {item["id"]: item["is_liked"] for item in data_b["items"]}
+    assert by_id[article_b_id] is True
+    assert by_id[article_a_id] is False
+
+    # анонимный запрос: все is_liked=False
+    r = await client.get("/api/v1/articles/")
+    assert r.status_code == 200
+    data_anon = r.json()
+    for item in data_anon["items"]:
+        assert item["is_liked"] is False
+
+    # кэш не должен содержать персональные is_liked: после анонимного запроса
+    # user_a получает тот же кэш, но с пересчитанным is_liked для себя
+    r = await client.get("/api/v1/articles/", headers=headers_a)
+    assert r.status_code == 200
+    data_a_again = r.json()
+    by_id = {item["id"]: item["is_liked"] for item in data_a_again["items"]}
+    assert by_id[article_a_id] is True
+    assert by_id[article_b_id] is False

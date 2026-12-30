@@ -259,6 +259,9 @@ async def list_articles(
                 )
                 for article in page.items:
                     article.is_liked = article.id in liked_ids
+            else:
+                for article in page.items:
+                    article.is_liked = False
             return page
 
     count_stmt = select(func.count()).select_from(Article).where(*filters)
@@ -288,7 +291,10 @@ async def list_articles(
     )
 
     if is_default_list:
-        await set_cache(f"articles:list:default:{limit}", page.model_dump_json(), expire=60)
+        cached_page = page.model_copy(deep=True)
+        for item in cached_page.items:
+            item.is_liked = False
+        await set_cache(f"articles:list:default:{limit}", cached_page.model_dump_json(), expire=60)
 
     return page
 
