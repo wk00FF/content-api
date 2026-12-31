@@ -122,6 +122,8 @@ async def ws_articles(
     try:
         while True:
             await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
     finally:
         manager.disconnect(ws, channel)
 
@@ -143,6 +145,8 @@ async def ws_categories(
     try:
         while True:
             await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
     finally:
         manager.disconnect(ws, channel)
 
@@ -164,6 +168,8 @@ async def ws_tags(
     try:
         while True:
             await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
     finally:
         manager.disconnect(ws, channel)
 

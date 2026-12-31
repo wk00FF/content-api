@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import CancelledError as _FutureCancelledError
 from contextlib import asynccontextmanager
 
 import pytest
@@ -6,7 +7,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from app.database import get_db
 from app.models.base import Base
@@ -146,6 +147,64 @@ def test_ws_users_with_regular_token(client, regular_token):
 def test_ws_users_with_admin_token(client, admin_token):
     with client.websocket_connect(f"/ws/users?token={admin_token}") as ws:
         ws.close()
+
+
+
+
+def test_ws_cleanup_on_arbitrary_exception(client, monkeypatch):
+    from app.ws import manager
+
+    async def _raise(self) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(WebSocket, "receive_text", _raise)
+
+    with pytest.raises(RuntimeError):
+        with client.websocket_connect("/ws/articles") as ws:
+            ws.receive_text()
+
+    assert "articles" not in manager.channels
+
+
+def test_ws_cleanup_on_cancellation(client, monkeypatch):
+    from app.ws import manager
+
+    async def _cancel(self) -> str:
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(WebSocket, "receive_text", _cancel)
+
+    try:
+        with client.websocket_connect("/ws/articles") as ws:
+            ws.receive_text()
+    except (asyncio.CancelledError, _FutureCancelledError):
+        pass
+
+    assert "articles" not in manager.channels
+
+
+def test_ws_cleanup_last_connection_channel_absent(client):
+    from app.ws import manager
+
+    with client.websocket_connect("/ws/articles") as ws:
+        ws.close()
+
+    assert "articles" not in manager.channels
+
+
+def test_ws_cleanup_users_admin_on_arbitrary_exception(client, admin_token, monkeypatch):
+    from app.ws import manager
+
+    async def _raise(self) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(WebSocket, "receive_text", _raise)
+
+    with pytest.raises(RuntimeError):
+        with client.websocket_connect(f"/ws/users?token={admin_token}") as ws:
+            ws.receive_text()
+
+    assert "users" not in manager.channels
 
 
 def test_ws_broadcast_reaches_client(client):
