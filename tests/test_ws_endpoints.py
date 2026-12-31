@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import fakeredis.aioredis
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -8,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from app.cache import issue_ws_ticket
 from app.database import get_db
 from app.models.base import Base
 from app.models.user import User
@@ -36,6 +38,11 @@ test_app = FastAPI(lifespan=_test_lifespan)
 test_app.include_router(ws_router)
 
 
+@pytest.fixture(autouse=True)
+def mock_redis(monkeypatch):
+    fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("app.cache.redis_client", fake)
+    return fake
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_db():
     async def _create():
@@ -95,8 +102,13 @@ def regular_token(regular_user):
 
 
 @pytest.fixture
-def admin_token(admin_user):
-    return create_access_token(admin_user.id)
+def admin_ticket(admin_user, mock_redis):
+    return asyncio.run(issue_ws_ticket(admin_user.id))
+
+
+@pytest.fixture
+def regular_ticket(regular_user, mock_redis):
+    return asyncio.run(issue_ws_ticket(regular_user.id))
 
 
 @pytest.fixture
@@ -135,17 +147,31 @@ def test_ws_article_with_invalid_token(client):
     _expect_close_1008(client, "/ws/article/1?token=invalid-token")
 
 
-def test_ws_users_without_token(client):
+def test_ws_users_without_ticket(client):
     _expect_close_1008(client, "/ws/users")
 
 
-def test_ws_users_with_regular_token(client, regular_token):
-    _expect_close_1008(client, f"/ws/users?token={regular_token}")
+def test_ws_users_with_regular_jwt(client, regular_token):
+    _expect_close_1008(client, f"/ws/users?ticket={regular_token}")
 
 
-def test_ws_users_with_admin_token(client, admin_token):
-    with client.websocket_connect(f"/ws/users?token={admin_token}") as ws:
+def test_ws_users_with_invalid_ticket(client):
+    _expect_close_1008(client, "/ws/users?ticket=invalid-ticket")
+
+
+def test_ws_users_with_regular_user_ticket(client, regular_ticket):
+    _expect_close_1008(client, f"/ws/users?ticket={regular_ticket}")
+
+
+def test_ws_users_with_admin_ticket(client, admin_ticket):
+    with client.websocket_connect(f"/ws/users?ticket={admin_ticket}") as ws:
         ws.close()
+
+
+def test_ws_users_reused_ticket(client, admin_ticket):
+    with client.websocket_connect(f"/ws/users?ticket={admin_ticket}") as ws:
+        ws.close()
+    _expect_close_1008(client, f"/ws/users?ticket={admin_ticket}")
 
 
 
@@ -207,7 +233,7 @@ def test_ws_cleanup_last_connection_channel_absent(client):
     assert "articles" not in manager.channels
 
 
-def test_ws_cleanup_users_admin_on_arbitrary_exception(client, admin_token, monkeypatch):
+def test_ws_cleanup_users_admin_on_arbitrary_exception(client, admin_ticket, monkeypatch):
     from app.ws import manager
 
     async def _raise(self) -> str:
@@ -216,7 +242,7 @@ def test_ws_cleanup_users_admin_on_arbitrary_exception(client, admin_token, monk
     monkeypatch.setattr(WebSocket, "receive_text", _raise)
 
     with pytest.raises(RuntimeError):
-        with client.websocket_connect(f"/ws/users?token={admin_token}") as ws:
+        with client.websocket_connect(f"/ws/users?ticket={admin_ticket}") as ws:
             ws.receive_text()
 
     assert "users" not in manager.channels
