@@ -174,26 +174,40 @@ def test_ws_users_reused_ticket(client, admin_ticket):
     _expect_close_1008(client, f"/ws/users?ticket={admin_ticket}")
 
 
+def test_ws_users_inactive_admin_ticket(client, admin_user, mock_redis):
+    async def _make_inactive() -> None:
+        async with TestingSessionLocal() as session:
+            admin = await session.get(User, admin_user.id)
+            admin.is_active = False
+            session.add(admin)
+            await session.commit()
+
+    asyncio.run(_make_inactive())
+
+    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+
+
+def test_ws_users_deleted_admin_ticket(client, admin_user, mock_redis):
+    async def _delete_admin() -> None:
+        async with TestingSessionLocal() as session:
+            admin = await session.get(User, admin_user.id)
+            await session.delete(admin)
+            await session.commit()
+
+    asyncio.run(_delete_admin())
+
+    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+
+
 def test_ws_users_expired_ticket(client, admin_user, mock_redis):
-    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
-    asyncio.run(mock_redis.set(f"ws_ticket:{ticket}", admin_user.id, ex=0))
-    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+    async def _expire() -> None:
+        ticket = await issue_ws_ticket(admin_user.id)
+        await mock_redis.set(f"ws_ticket:{ticket}", admin_user.id)
+        await mock_redis.expire(f"ws_ticket:{ticket}", 0)
 
-
-def test_ws_users_inactive_admin_ticket(client, admin_user, test_session, mock_redis):
-    admin = asyncio.run(test_session.get(User, admin_user.id))
-    admin.is_active = False
-    asyncio.run(test_session.commit())
-
-    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
-    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
-
-
-def test_ws_users_deleted_admin_ticket(client, admin_user, test_session, mock_redis):
-    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
-    admin = asyncio.run(test_session.get(User, admin_user.id))
-    asyncio.run(test_session.delete(admin))
-    asyncio.run(test_session.commit())
+    ticket = asyncio.run(_expire())
     _expect_close_1008(client, f"/ws/users?ticket={ticket}")
 
 
