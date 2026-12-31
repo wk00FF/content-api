@@ -1,5 +1,4 @@
 import asyncio
-from concurrent.futures import CancelledError as _FutureCancelledError
 from contextlib import asynccontextmanager
 
 import pytest
@@ -166,21 +165,37 @@ def test_ws_cleanup_on_arbitrary_exception(client, monkeypatch):
     assert "articles" not in manager.channels
 
 
-def test_ws_cleanup_on_cancellation(client, monkeypatch):
-    from app.ws import manager
+@pytest.mark.asyncio
+async def test_ws_cleanup_on_cancellation():
+    from app.ws import manager, ws_articles
 
-    async def _cancel(self) -> str:
-        raise asyncio.CancelledError()
+    class FakeWS:
+        def __init__(self) -> None:
+            self.accepted = False
+            self.event = asyncio.Event()
 
-    monkeypatch.setattr(WebSocket, "receive_text", _cancel)
+        async def accept(self) -> None:
+            self.accepted = True
 
-    try:
-        with client.websocket_connect("/ws/articles") as ws:
-            ws.receive_text()
-    except (asyncio.CancelledError, _FutureCancelledError):
-        pass
+        async def receive_text(self) -> str:
+            await self.event.wait()
+            return ""
 
-    assert "articles" not in manager.channels
+        async def close(self, code: int = 1000) -> None:
+            pass
+
+    ws = FakeWS()
+    async with TestingSessionLocal() as session:
+        task = asyncio.create_task(ws_articles(ws, db=session))
+        for _ in range(100):
+            if "articles" in manager.channels:
+                break
+            await asyncio.sleep(0)
+        assert "articles" in manager.channels
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert "articles" not in manager.channels
 
 
 def test_ws_cleanup_last_connection_channel_absent(client):
