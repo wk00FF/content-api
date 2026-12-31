@@ -284,7 +284,7 @@ async def test_stop_pubsub_listener_closes_pubsub_on_listener_error(
     """PubSub закрывается даже если прослушивание упало с ошибкой."""
     import app.events as events
 
-    closed = False
+    close_count = 0
 
     class FakePubSub:
         async def psubscribe(self, pattern: str) -> None:
@@ -295,8 +295,8 @@ async def test_stop_pubsub_listener_closes_pubsub_on_listener_error(
             yield  # pragma: no cover - никогда не итерируется
 
         async def aclose(self) -> None:
-            nonlocal closed
-            closed = True
+            nonlocal close_count
+            close_count += 1
 
     def fake_pubsub():
         return FakePubSub()
@@ -307,7 +307,7 @@ async def test_stop_pubsub_listener_closes_pubsub_on_listener_error(
     assert task is not None
     await asyncio.sleep(0.05)  # дать задаче упасть
     await events.stop_pubsub_listener(task)
-    assert closed is True
+    assert close_count == 1
     assert task.done()
 
 
