@@ -1,9 +1,12 @@
+import asyncio
 import builtins
+import json
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import cache
 from app.config import settings
 from app.database import get_db
 from app.main import app
@@ -502,3 +505,119 @@ async def test_upload_cover_commit_failure_keeps_old_file(
             assert article_in_db.cover_url == first_cover_url
     finally:
         app.dependency_overrides.clear()
+
+
+async def _get_pubsub_event(pubsub, timeout: float = 5.0) -> dict | None:
+    """Ждёт первое событие pmessage из pubsub и возвращает распарсенный JSON."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_event_loop().time()
+        if remaining <= 0:
+            return None
+        try:
+            message = await asyncio.wait_for(
+                pubsub.get_message(timeout=remaining), timeout=remaining
+            )
+        except TimeoutError:
+            return None
+        if message is None:
+            continue
+        if message["type"] == "pmessage":
+            data = message["data"]
+            if isinstance(data, (bytes, bytearray)):
+                data = data.decode()
+            return json.loads(data)
+
+
+async def _collect_events(pubsub, count: int, timeout: float = 5.0) -> list[dict]:
+    """Собирает ровно count событий из pubsub."""
+    events: list[dict] = []
+    while len(events) < count:
+        event = await _get_pubsub_event(pubsub, timeout=timeout)
+        if event is None:
+            break
+        events.append(event)
+    return events
+
+
+async def _subscribe_both_channels(article_id: int):
+    """Подписывается на ws:articles и ws:article:{id}, возвращает pubsub."""
+    pubsub = cache.redis_client.pubsub()
+    await pubsub.psubscribe("ws:articles")
+    await pubsub.psubscribe(f"ws:article:{article_id}")
+    return pubsub
+
+
+async def _wait_for_event(
+    pubsub,
+    event_type: str,
+    timeout: float = 5.0,
+) -> dict | None:
+    """Ждёт событие нужного типа, пропуская служебные сообщения."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_event_loop().time()
+        if remaining <= 0:
+            return None
+        event = await _get_pubsub_event(pubsub, timeout=remaining)
+        if event is None:
+            return None
+        if event.get("type") == event_type:
+            return event
+
+
+async def test_upload_cover_publishes_to_articles_and_article_channel(
+    client: AsyncClient,
+) -> None:
+    """Загрузка обложки публикует article_cover_updated в оба канала."""
+    article = await _create_article(client, "cover-events-up@example.com", "Cover events")
+    headers = _auth_headers(await _login(client, "cover-events-up@example.com"))
+
+    pubsub = await _subscribe_both_channels(article["id"])
+    try:
+        response = await _upload_cover(client, article["id"], headers=headers)
+        assert response.status_code == 200, response.text
+
+        articles_event = await _wait_for_event(pubsub, "article_cover_updated")
+        article_event = await _wait_for_event(pubsub, "article_cover_updated")
+
+        assert articles_event is not None
+        assert article_event is not None
+        assert articles_event["type"] == "article_cover_updated"
+        assert article_event["type"] == "article_cover_updated"
+        assert articles_event["data"] == article_event["data"]
+        assert articles_event["data"]["id"] == article["id"]
+        assert articles_event["data"]["cover_url"] == response.json()["cover_url"]
+    finally:
+        await pubsub.aclose()
+
+
+async def test_delete_cover_publishes_to_articles_and_article_channel(
+    client: AsyncClient,
+) -> None:
+    """Удаление обложки публикует article_cover_deleted в оба канала."""
+    article = await _create_article(client, "cover-events-del@example.com", "Cover delete events")
+    headers = _auth_headers(await _login(client, "cover-events-del@example.com"))
+
+    upload = await _upload_cover(client, article["id"], headers=headers)
+    assert upload.status_code == 200, upload.text
+
+    pubsub = await _subscribe_both_channels(article["id"])
+    try:
+        response = await client.delete(
+            f"/api/v1/articles/{article['id']}/cover", headers=headers
+        )
+        assert response.status_code == 200, response.text
+
+        articles_event = await _wait_for_event(pubsub, "article_cover_deleted")
+        article_event = await _wait_for_event(pubsub, "article_cover_deleted")
+
+        assert articles_event is not None
+        assert article_event is not None
+        assert articles_event["type"] == "article_cover_deleted"
+        assert article_event["type"] == "article_cover_deleted"
+        assert articles_event["data"] == article_event["data"]
+        assert articles_event["data"]["id"] == article["id"]
+        assert articles_event["data"]["cover_url"] is None
+    finally:
+        await pubsub.aclose()

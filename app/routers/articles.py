@@ -557,6 +557,18 @@ async def upload_article_cover(
             "updated_at": article.updated_at.isoformat(),
         },
     )
+    await publish_event(
+        f"article:{article.id}",
+        "article_cover_updated",
+        {
+            "id": article.id,
+            "title": article.title,
+            "slug": article.slug,
+            "cover_url": article.cover_url,
+            "user_id": article.user_id,
+            "updated_at": article.updated_at.isoformat(),
+        },
+    )
     return ArticleResponse.model_validate(article)
 
 
@@ -587,6 +599,18 @@ async def delete_article_cover(
     await _apply_like_counts(article, current_user.id, db)
     await publish_event(
         "articles",
+        "article_cover_deleted",
+        {
+            "id": article.id,
+            "title": article.title,
+            "slug": article.slug,
+            "cover_url": article.cover_url,
+            "user_id": article.user_id,
+            "updated_at": article.updated_at.isoformat(),
+        },
+    )
+    await publish_event(
+        f"article:{article.id}",
         "article_cover_deleted",
         {
             "id": article.id,
