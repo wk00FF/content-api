@@ -1,9 +1,9 @@
 import asyncio
+
 import fakeredis.aioredis
 import pytest
 
 from app.cache import consume_ws_ticket, issue_ws_ticket
-from app.models.user import User
 
 
 @pytest.mark.asyncio

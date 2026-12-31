@@ -508,7 +508,6 @@ async def test_cancel_during_reconnect_delay(monkeypatch: pytest.MonkeyPatch) ->
         return pubsub
 
     monkeypatch.setattr(cache.redis_client, "pubsub", fake_pubsub)
-    original_sleep = events.asyncio.sleep
 
     async def noop_sleep(*_args, **_kwargs) -> None:
         sleep_started.set()
