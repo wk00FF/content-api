@@ -409,6 +409,199 @@ async def test_pubsub_closed_on_subscribe_error(
 
 
 @pytest.mark.asyncio
+async def test_reconnect_after_listen_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Первая ошибка чтения из listen() вызывает переподключение;
+
+    второй PubSub успешно подписывается и передаёт сообщение.
+    Первый PubSub закрыт ровно один раз.
+    """
+    import app.events as events
+    from app import cache
+
+    close_count = 0
+    created = 0
+    message_received = asyncio.Event()
+    broadcast_calls: list[tuple[str, object]] = []
+
+    class FakePubSub:
+        def __init__(self, idx: int) -> None:
+            self.idx = idx
+
+        async def psubscribe(self, pattern: str) -> None:
+            return None
+
+        async def listen(self):
+            if self.idx == 0:
+                raise RuntimeError("read failed")
+            yield {
+                "type": "pmessage",
+                "channel": "ws:articles",
+                "data": json.dumps({"type": "article_created", "data": {"title": "Hello"}}),
+            }
+            # Блокируемся после первого сообщения, имитируя активное прослушивание.
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            nonlocal close_count
+            close_count += 1
+
+    def fake_pubsub():
+        nonlocal created
+        pubsub = FakePubSub(created)
+        created += 1
+        return pubsub
+
+    async def fake_broadcast(channel: str, message: object) -> None:
+        broadcast_calls.append((channel, message))
+        message_received.set()
+
+    monkeypatch.setattr(cache.redis_client, "pubsub", fake_pubsub)
+    monkeypatch.setattr(events.manager, "broadcast", fake_broadcast)
+    original_sleep = events.asyncio.sleep
+
+    async def noop_sleep(*_args, **_kwargs) -> None:
+        await original_sleep(0)
+
+    monkeypatch.setattr(events.asyncio, "sleep", noop_sleep)
+
+    task = await events.start_pubsub_listener()
+    assert task is not None
+    await asyncio.wait_for(message_received.wait(), timeout=5.0)
+    assert close_count == 1
+    assert created == 2  # первая неудачная и вторая успешная попытки
+    assert not task.done()
+    assert len(broadcast_calls) == 1
+    assert broadcast_calls[0][0] == "articles"
+    await events.stop_pubsub_listener(task)
+    assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_reconnect_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Отмена задачи во время задержки переподключения завершает listener
+
+    без создания новых PubSub.
+    """
+    import app.events as events
+    from app import cache
+
+    close_count = 0
+    created = 0
+    sleep_started = asyncio.Event()
+    sleep_release = asyncio.Event()
+
+    class FakePubSub:
+        async def psubscribe(self, pattern: str) -> None:
+            return None
+
+        async def listen(self):
+            raise RuntimeError("read failed")
+
+        async def aclose(self) -> None:
+            nonlocal close_count
+            close_count += 1
+
+    def fake_pubsub():
+        nonlocal created
+        pubsub = FakePubSub()
+        created += 1
+        return pubsub
+
+    monkeypatch.setattr(cache.redis_client, "pubsub", fake_pubsub)
+    original_sleep = events.asyncio.sleep
+
+    async def noop_sleep(*_args, **_kwargs) -> None:
+        sleep_started.set()
+        await sleep_release.wait()
+
+    monkeypatch.setattr(events.asyncio, "sleep", noop_sleep)
+
+    task = await events.start_pubsub_listener()
+    assert task is not None
+    # Дождаться входа listener в задержку переподключения.
+    await asyncio.wait_for(sleep_started.wait(), timeout=5.0)
+    # Отменить задачу, пока она в задержке.
+    await events.stop_pubsub_listener(task)
+    sleep_release.set()
+    assert task.done()
+    assert created == 1  # новых PubSub не создавалось после отмены
+    assert close_count == 1
+
+
+@pytest.mark.asyncio
+async def test_broadcast_error_does_not_stop_listener(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ошибка manager.broadcast() не останавливает прослушивание
+
+    и не вызывает ненужного переподключения Redis.
+    """
+    import app.events as events
+    from app import cache
+
+    close_count = 0
+    created = 0
+    second_received = asyncio.Event()
+    broadcast_calls: list[tuple[str, object]] = []
+    call_count = 0
+
+    class FakePubSub:
+        async def psubscribe(self, pattern: str) -> None:
+            return None
+
+        async def listen(self):
+            yield {
+                "type": "pmessage",
+                "channel": "ws:articles",
+                "data": json.dumps({"type": "article_created", "data": {"title": "First"}}),
+            }
+            yield {
+                "type": "pmessage",
+                "channel": "ws:articles",
+                "data": json.dumps({"type": "article_created", "data": {"title": "Second"}}),
+            }
+            # Блокируемся после обработки сообщений.
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            nonlocal close_count
+            close_count += 1
+
+    def fake_pubsub():
+        nonlocal created
+        pubsub = FakePubSub()
+        created += 1
+        return pubsub
+
+    async def fake_broadcast(channel: str, message: object) -> None:
+        nonlocal call_count
+        call_count += 1
+        broadcast_calls.append((channel, message))
+        if call_count == 1:
+            raise RuntimeError("broadcast failed")
+        second_received.set()
+
+    monkeypatch.setattr(cache.redis_client, "pubsub", fake_pubsub)
+    monkeypatch.setattr(events.manager, "broadcast", fake_broadcast)
+    original_sleep = events.asyncio.sleep
+
+    async def noop_sleep(*_args, **_kwargs) -> None:
+        await original_sleep(0)
+
+    monkeypatch.setattr(events.asyncio, "sleep", noop_sleep)
+
+    task = await events.start_pubsub_listener()
+    assert task is not None
+    await asyncio.wait_for(second_received.wait(), timeout=5.0)
+    assert not task.done()
+    assert created == 1  # нет переподключения из-за ошибки broadcast
+    assert close_count == 0
+    assert len(broadcast_calls) == 2
+    await events.stop_pubsub_listener(task)
+    assert task.done()
+
+
+@pytest.mark.asyncio
 async def test_lifespan_closes_redis(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lifespan приложения должен закрыть redis_client при завершении.
 
