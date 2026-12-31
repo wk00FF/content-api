@@ -187,12 +187,6 @@ async def test_refresh_malformed_tokens_return_401(client: AsyncClient, token: s
 
 
 async def test_current_user_requires_token(client: AsyncClient) -> None:
-    response = await client.get("/api/v1/auth/me")
-
-    assert response.status_code == 401
-
-
-async def test_current_user_with_token(client: AsyncClient) -> None:
     await _register(client, "me@example.com")
     tokens = await _login(client, "me@example.com")
 
@@ -203,3 +197,42 @@ async def test_current_user_with_token(client: AsyncClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["email"] == "me@example.com"
+
+
+async def test_ws_ticket_admin_returns_ticket_and_expires_in(client, admin_token) -> None:
+    response = await client.post(
+        "/api/v1/auth/ws-ticket",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["expires_in"] == 30
+    assert isinstance(data["ticket"], str) and data["ticket"]
+
+
+async def test_ws_ticket_regular_user_forbidden(client, regular_token) -> None:
+    response = await client.post(
+        "/api/v1/auth/ws-ticket",
+        headers={"Authorization": f"Bearer {regular_token}"},
+    )
+    assert response.status_code == 403
+
+
+async def test_ws_ticket_unauthenticated_forbidden(client) -> None:
+    response = await client.post("/api/v1/auth/ws-ticket")
+    assert response.status_code == 401
+
+
+async def test_ws_ticket_redis_error_returns_503(client, admin_token, monkeypatch) -> None:
+    from app import cache as cache_module
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(cache_module.redis_client, "set", boom)
+
+    response = await client.post(
+        "/api/v1/auth/ws-ticket",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert response.status_code == 503

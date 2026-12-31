@@ -174,6 +174,37 @@ def test_ws_users_reused_ticket(client, admin_ticket):
     _expect_close_1008(client, f"/ws/users?ticket={admin_ticket}")
 
 
+def test_ws_users_expired_ticket(client, admin_user, mock_redis):
+    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+    asyncio.run(mock_redis.set(f"ws_ticket:{ticket}", admin_user.id, ex=0))
+    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+
+
+def test_ws_users_inactive_admin_ticket(client, admin_user, test_session, mock_redis):
+    admin = asyncio.run(test_session.get(User, admin_user.id))
+    admin.is_active = False
+    asyncio.run(test_session.commit())
+
+    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+
+
+def test_ws_users_deleted_admin_ticket(client, admin_user, test_session, mock_redis):
+    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+    admin = asyncio.run(test_session.get(User, admin_user.id))
+    asyncio.run(test_session.delete(admin))
+    asyncio.run(test_session.commit())
+    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+
+
+def test_ws_users_redis_error_rejects(client, admin_ticket, mock_redis, monkeypatch):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(mock_redis, "getdel", boom)
+    _expect_close_1008(client, f"/ws/users?ticket={admin_ticket}")
+
+
 
 
 def test_ws_cleanup_on_arbitrary_exception(client, monkeypatch):
