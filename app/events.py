@@ -119,6 +119,6 @@ async def stop_pubsub_listener(task: asyncio.Task | None) -> None:
         pass
     await _close_pubsub(getattr(task, "_pubsub", None))
     try:
-        task._stopped = True
+        setattr(task, "_stopped", True)
     except Exception:
         pass
