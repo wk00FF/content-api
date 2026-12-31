@@ -9,7 +9,6 @@ from app.events import publish_event
 
 
 async def _get_pubsub_event(pubsub, timeout: float = 5.0) -> dict | None:
-    """Получить следующее событие pmessage из pubsub, пропуская подтверждения подписки."""
     deadline = asyncio.get_event_loop().time() + timeout
     while True:
         remaining = deadline - asyncio.get_event_loop().time()
@@ -346,32 +345,76 @@ async def test_stop_pubsub_listener_no_double_close(monkeypatch: pytest.MonkeyPa
 async def test_pubsub_closed_on_subscribe_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """При ошибке psubscribe созданный PubSub закрывается ровно один раз."""
+    """При ошибке psubscribe первый PubSub закрывается ровно один раз,
+
+    а listener продолжает работу со следующей успешной попытки.
+    """
     import app.events as events
 
     close_count = 0
+    created = 0
 
     class FakePubSub:
+        def __init__(self, idx: int) -> None:
+            self.idx = idx
+
         async def psubscribe(self, pattern: str) -> None:
-            raise RuntimeError("subscribe failed")
+            if self.idx == 0:
+                raise RuntimeError("subscribe failed")
+
+        async def listen(self):
+            # Первая попытка: слушатель сразу завершается (нет сообщений).
+            if self.idx == 0:
+                if False:
+                    yield
+                return
+            # Вторая и последующие: блокируются, имитируя активное прослушивание.
+            await asyncio.Event().wait()
+            if False:
+                yield
 
         async def aclose(self) -> None:
             nonlocal close_count
             close_count += 1
 
     def fake_pubsub():
-        return FakePubSub()
+        nonlocal created
+        pubsub = FakePubSub(created)
+        created += 1
+        return pubsub
 
     monkeypatch.setattr(events.cache.redis_client, "pubsub", fake_pubsub)
 
+    # Не используем реальные задержки при переподключении.
+    original_sleep = events.asyncio.sleep
+
+    async def noop_sleep(*_args, **_kwargs) -> None:
+        await original_sleep(0)
+
+    monkeypatch.setattr(events.asyncio, "sleep", noop_sleep)
+
     task = await events.start_pubsub_listener()
-    assert task is None
+    assert task is not None
+    # Дать listener выполнить первую неудачную и вторую успешную попытку.
+    for _ in range(20):
+        if created == 2:
+            break
+        await asyncio.sleep(0)
     assert close_count == 1
+    assert created == 2  # первая неудачная и вторая успешная попытки
+    assert not task.done()
+    # Останавливаем listener, чтобы не оставлять фоновую задачу.
+    await events.stop_pubsub_listener(task)
+    assert task.done()
 
 
 @pytest.mark.asyncio
 async def test_lifespan_closes_redis(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lifespan приложения должен закрыть redis_client при завершении."""
+    """Lifespan приложения должен закрыть redis_client при завершении.
+
+    Изолировано от реальной БД и Redis: подменены session factory,
+    create_admin_if_not_exists и engine.dispose.
+    """
     from fastapi import FastAPI
 
     from app import main
@@ -384,13 +427,29 @@ async def test_lifespan_closes_redis(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(main, "close_redis", fake_close_redis)
 
-    async def empty_lifespan(app: FastAPI):
-        yield
+    class FakeEngine:
+        async def dispose(self) -> None:
+            return None
 
-    test_app = FastAPI(lifespan=empty_lifespan)
+    class FakeSession:
+        async def __aenter__(self):
+            return self
 
-    # Используем реальный lifespan main.lifespan, но подменяем close_redis.
-    async with main.lifespan(test_app):
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeSessionFactory:
+        def __call__(self):
+            return FakeSession()
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", FakeSessionFactory())
+    async def fake_create_admin(*a, **k):
+        return None
+
+    monkeypatch.setattr(main, "create_admin_if_not_exists", fake_create_admin)
+    monkeypatch.setattr(main, "engine", FakeEngine())
+
+    async with main.lifespan(FastAPI()):
         pass
 
     assert closed is True
