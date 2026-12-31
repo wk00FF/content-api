@@ -5,6 +5,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache import consume_ws_ticket
 from app.database import get_db
 from app.models.user import User
 from app.security import decode_token
@@ -177,16 +178,26 @@ async def ws_tags(
 @router.websocket("/ws/users")
 async def ws_users(
     ws: WebSocket,
-    token: str | None = None,
+    ticket: str | None = None,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> None:
     channel = "users"
-    if token is None:
+    if ticket is None:
         await ws.accept()
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
-    user = await _validate_ws_token(token, db)
-    if user is None or not user.is_superuser:
+    try:
+        user_id = await consume_ws_ticket(ticket)
+    except Exception:
+        await ws.accept()
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    if user_id is None:
+        await ws.accept()
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    user = await db.get(User, user_id)
+    if user is None or not user.is_active or not user.is_superuser:
         await ws.accept()
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return

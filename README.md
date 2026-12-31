@@ -193,8 +193,9 @@ content-api/
 | `/ws/tags` | `tags` | аноним / авторизованный | Теги (created/updated/deleted) |
 | `/ws/users` | `users` | только superuser | Пользователи (created/updated/deleted) |
 
-- Токен передаётся в query: `?token=<access_token>`. Опционален для публичных каналов; для `/ws/users` обязателен и только `is_superuser`.
-- При невалидном токене / недостатке прав — закрытие с кодом `1008` (policy violation).
+- Для `/ws/users` JWT передаётся только для получения одноразового тикета: сначала `POST /api/v1/auth/ws-ticket` с `Authorization: Bearer <access_token>` (только `is_superuser`), затем подключение `/ws/users?ticket=<ticket>`. Ответ: `{"ticket": "<ticket>", "expires_in": 30}`.
+- Тикет одноразовый (сохраняется в Redis с TTL 30 секунд; при повторном использовании соединение закрывается кодом `1008`). JWT в query параметре `/ws/users` не принимается.
+- Для публичных каналов (`/ws/article/{article_id}`, `/ws/articles`, `/ws/categories`, `/ws/tags`) JWT в query `?token=` не требуется.
 - Клиент ничего не шлёт (read-only); сервер пушит события. Соединение держится до disconnect.
 - Формат сообщения:
 

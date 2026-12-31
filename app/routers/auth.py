@@ -2,10 +2,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache import issue_ws_ticket
 from app.database import get_db
+from app.dependencies import get_current_superuser
 from app.events import publish_event
 from app.models.user import User
 from app.schemas.auth import RefreshRequest, Token
@@ -92,7 +95,20 @@ async def login(
     )
 
 
-@router.post("/refresh", response_model=Token)
+class WsTicketResponse(BaseModel):
+    ticket: str
+    expires_in: int
+
+
+@router.post("/ws-ticket", response_model=WsTicketResponse)
+async def create_ws_ticket(
+    current_user: Annotated[User, Depends(get_current_superuser)],
+) -> WsTicketResponse:
+    try:
+        ticket = await issue_ws_ticket(current_user.id)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail="Redis unavailable") from e
+    return WsTicketResponse(ticket=ticket, expires_in=30)
 async def refresh(
     payload: RefreshRequest,
     db: DbSession,
