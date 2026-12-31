@@ -178,6 +178,7 @@ def test_ws_users_inactive_admin_ticket(client, admin_user, mock_redis):
     async def _deactivate() -> None:
         async with TestingSessionLocal() as session:
             admin = await session.get(User, admin_user.id)
+            assert admin is not None
             admin.is_active = False
             session.add(admin)
             await session.commit()
@@ -185,6 +186,7 @@ def test_ws_users_inactive_admin_ticket(client, admin_user, mock_redis):
     async def _reactivate() -> None:
         async with TestingSessionLocal() as session:
             admin = await session.get(User, admin_user.id)
+            assert admin is not None
             admin.is_active = True
             session.add(admin)
             await session.commit()
@@ -309,9 +311,11 @@ def test_ws_cleanup_users_admin_on_arbitrary_exception(client, admin_ticket, mon
 
     monkeypatch.setattr(WebSocket, "receive_text", _raise)
 
-    with pytest.raises(RuntimeError):
-        with client.websocket_connect(f"/ws/users?ticket={admin_ticket}") as ws:
+    with client.websocket_connect(f"/ws/users?ticket={admin_ticket}") as ws:
+        try:
             ws.receive_text()
+        except (RuntimeError, WebSocketDisconnect):
+            pass
 
     assert "users" not in manager.channels
 

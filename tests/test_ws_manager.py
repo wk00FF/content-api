@@ -130,14 +130,14 @@ async def test_broadcast_removes_dead_connection(
 async def test_broadcast_no_runtime_error_on_concurrent_connect(
     manager: ConnectionManager, ws1: FakeWebSocket, ws2: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
-    await manager.connect(ws2, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    await manager.connect(ws2, "channel1")  # type: ignore[arg-type]
 
     async def connect_during_send(_data: dict) -> None:
         ws3 = FakeWebSocket()
-        await manager.connect(ws3, "channel1")
+        await manager.connect(ws3, "channel1")  # type: ignore[arg-type]
 
-    ws2.send_json = connect_during_send  # type: ignore[method-assign]
+    ws2.send_json = connect_during_send  # type: ignore[assignment]
 
     await manager.broadcast("channel1", {"type": "test", "data": {}})
 
@@ -146,13 +146,13 @@ async def test_broadcast_no_runtime_error_on_concurrent_connect(
 async def test_broadcast_no_runtime_error_on_concurrent_disconnect(
     manager: ConnectionManager, ws1: FakeWebSocket, ws2: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
-    await manager.connect(ws2, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
+    await manager.connect(ws2, "channel1")  # type: ignore[arg-type]
 
     async def disconnect_during_send(_data: dict) -> None:
-        manager.disconnect(ws1, "channel1")
+        manager.disconnect(ws1, "channel1")  # type: ignore[arg-type]
 
-    ws2.on_send = disconnect_during_send
+    ws2.on_send = disconnect_during_send  # type: ignore[assignment]
 
     await manager.broadcast("channel1", {"type": "test", "data": {}})
 
@@ -161,12 +161,12 @@ async def test_broadcast_no_runtime_error_on_concurrent_disconnect(
 async def test_broadcast_last_socket_disconnect_removes_channel(
     manager: ConnectionManager, ws1: FakeWebSocket
 ) -> None:
-    await manager.connect(ws1, "channel1")
+    await manager.connect(ws1, "channel1")  # type: ignore[arg-type]
 
     async def disconnect_self(_data: dict) -> None:
-        manager.disconnect(ws1, "channel1")
+        manager.disconnect(ws1, "channel1")  # type: ignore[arg-type]
 
-    ws1.on_send = disconnect_self
+    ws1.on_send = disconnect_self  # type: ignore[assignment]
 
     await manager.broadcast("channel1", {"type": "test", "data": {}})
     assert manager.channels == {}
