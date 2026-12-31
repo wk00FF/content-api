@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cache import issue_ws_ticket
+from app.cache import WS_TICKET_TTL, issue_ws_ticket
 from app.database import get_db
 from app.dependencies import get_current_superuser
 from app.events import publish_event
@@ -108,7 +108,10 @@ async def create_ws_ticket(
         ticket = await issue_ws_ticket(current_user.id)
     except Exception as e:
         raise HTTPException(status_code=503, detail="Redis unavailable") from e
-    return WsTicketResponse(ticket=ticket, expires_in=30)
+    return WsTicketResponse(ticket=ticket, expires_in=WS_TICKET_TTL)
+
+
+@router.post("/refresh", response_model=Token)
 async def refresh(
     payload: RefreshRequest,
     db: DbSession,
