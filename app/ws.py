@@ -31,7 +31,7 @@ class ConnectionManager:
             del self.channels[channel]
 
     async def broadcast(self, channel: str, message: dict[str, Any]) -> None:
-        sockets = self.channels.get(channel)
+        sockets = list(self.channels.get(channel, ()))
         if not sockets:
             return
         dead: list[WebSocket] = []

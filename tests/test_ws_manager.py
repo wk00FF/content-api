@@ -1,3 +1,7 @@
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from app.ws import ConnectionManager, build_event
@@ -8,12 +12,16 @@ class FakeWebSocket:
         self.accepted = False
         self.closed_code: int | None = None
         self.sent: list[dict] = []
+        self.on_send: Callable[[], Any] | None = None
 
     async def accept(self) -> None:
         self.accepted = True
 
     async def send_json(self, data: dict) -> None:
         self.sent.append(data)
+        if self.on_send is not None:
+            await self.on_send()
+        await asyncio.sleep(0)
 
     async def close(self, code: int = 1000) -> None:
         self.closed_code = code
@@ -116,6 +124,52 @@ async def test_broadcast_removes_dead_connection(
     await manager.broadcast("channel1", {"type": "test", "data": {}})
     assert ws1 in manager.channels["channel1"]
     assert ws2 not in manager.channels["channel1"]
+
+
+@pytest.mark.asyncio
+async def test_broadcast_no_runtime_error_on_concurrent_connect(
+    manager: ConnectionManager, ws1: FakeWebSocket, ws2: FakeWebSocket
+) -> None:
+    await manager.connect(ws1, "channel1")
+    await manager.connect(ws2, "channel1")
+
+    async def connect_during_send(_data: dict) -> None:
+        ws3 = FakeWebSocket()
+        await manager.connect(ws3, "channel1")
+
+    ws2.send_json = connect_during_send  # type: ignore[method-assign]
+
+    await manager.broadcast("channel1", {"type": "test", "data": {}})
+
+
+@pytest.mark.asyncio
+async def test_broadcast_no_runtime_error_on_concurrent_disconnect(
+    manager: ConnectionManager, ws1: FakeWebSocket, ws2: FakeWebSocket
+) -> None:
+    await manager.connect(ws1, "channel1")
+    await manager.connect(ws2, "channel1")
+
+    async def disconnect_during_send(_data: dict) -> None:
+        manager.disconnect(ws1, "channel1")
+
+    ws2.on_send = disconnect_during_send
+
+    await manager.broadcast("channel1", {"type": "test", "data": {}})
+
+
+@pytest.mark.asyncio
+async def test_broadcast_last_socket_disconnect_removes_channel(
+    manager: ConnectionManager, ws1: FakeWebSocket
+) -> None:
+    await manager.connect(ws1, "channel1")
+
+    async def disconnect_self(_data: dict) -> None:
+        manager.disconnect(ws1, "channel1")
+
+    ws1.on_send = disconnect_self
+
+    await manager.broadcast("channel1", {"type": "test", "data": {}})
+    assert manager.channels == {}
 
 
 def test_build_event() -> None:
