@@ -4,7 +4,6 @@ import pytest
 
 from app.cache import consume_ws_ticket, issue_ws_ticket
 from app.models.user import User
-from app.security import hash_password
 
 
 @pytest.mark.asyncio

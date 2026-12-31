@@ -175,29 +175,52 @@ def test_ws_users_reused_ticket(client, admin_ticket):
 
 
 def test_ws_users_inactive_admin_ticket(client, admin_user, mock_redis):
-    async def _make_inactive() -> None:
+    async def _deactivate() -> None:
         async with TestingSessionLocal() as session:
             admin = await session.get(User, admin_user.id)
             admin.is_active = False
             session.add(admin)
             await session.commit()
 
-    asyncio.run(_make_inactive())
-
-    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
-    _expect_close_1008(client, f"/ws/users?ticket={ticket}")
-
-
-def test_ws_users_deleted_admin_ticket(client, admin_user, mock_redis):
-    async def _delete_admin() -> None:
+    async def _reactivate() -> None:
         async with TestingSessionLocal() as session:
             admin = await session.get(User, admin_user.id)
+            admin.is_active = True
+            session.add(admin)
+            await session.commit()
+
+    asyncio.run(_deactivate())
+    try:
+        ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+        _expect_close_1008(client, f"/ws/users?ticket={ticket}")
+    finally:
+        asyncio.run(_reactivate())
+
+
+def test_ws_users_deleted_admin_ticket(client, mock_redis):
+    async def _create_temp_admin() -> int:
+        async with TestingSessionLocal() as session:
+            temp = User(
+                email="temp-admin@example.com",
+                name="Temp Admin",
+                hashed_password=hash_password("temp12345"),
+                is_active=True,
+                is_superuser=True,
+            )
+            session.add(temp)
+            await session.commit()
+            await session.refresh(temp)
+            return temp.id
+
+    async def _delete_admin(admin_id: int) -> None:
+        async with TestingSessionLocal() as session:
+            admin = await session.get(User, admin_id)
             await session.delete(admin)
             await session.commit()
 
-    asyncio.run(_delete_admin())
-
-    ticket = asyncio.run(issue_ws_ticket(admin_user.id))
+    admin_id = asyncio.run(_create_temp_admin())
+    ticket = asyncio.run(issue_ws_ticket(admin_id))
+    asyncio.run(_delete_admin(admin_id))
     _expect_close_1008(client, f"/ws/users?ticket={ticket}")
 
 
