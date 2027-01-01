@@ -7,7 +7,7 @@ from app.security import hash_password
 
 
 async def create_admin_if_not_exists(db: AsyncSession) -> None:
-    if settings.admin_email is None or settings.admin_password is None:
+    if not settings.admin_email or not settings.admin_password:
         return
 
     result = await db.execute(select(User).where(User.email == settings.admin_email))
