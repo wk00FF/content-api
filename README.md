@@ -2,15 +2,20 @@
 
 # Content API
 
-REST API + WebSocket на FastAPI для контент-платформы: статьи, категории, теги, пользователи, комментарии (вложенные), лайки и real-time события.
-Работает на PostgreSQL, кэширование и Pub/Sub через Redis, метрики через Prometheus, миграции через Alembic, разворачивается через Docker Compose.
+REST API + WebSocket на FastAPI для контент-платформы: статьи, категории, теги, пользователи, комментарии (вложенные), лайки и real-time события. Работает на PostgreSQL, кэширование и Pub/Sub через Redis, метрики через Prometheus, миграции через Alembic, разворачивается через Docker Compose.
 
-## Что это вообще
+## Возможности
 
-Бэкенд для контент-платформы (блога). Есть статьи с привязкой к категории, автору и тегам, вложенные комментарии (дерево, до 5 уровней), лайки статей и комментариев, аутентификация по JWT, роли пользователей и полноценный CRUD для каждого справочника. Всё асинхронное, типизированное, с валидацией Pydantic v2.
-Дополнительно — WebSocket-каналы и Redis Pub/Sub для интерактивного обновления у всех подключённых клиентов (статьи, комментарии, лайки, пользователи, категории, теги).
+- Аутентификация по JWT (access + refresh), регистрация, смена пароля.
+- Пользователи и роли: `is_active`, `is_superuser`; админ-управление пользователями.
+- Статьи: CRUD, slug из title, фильтрация/сортировка/пагинация, кэширование в Redis, лайки.
+- Категории и теги: CRUD (только админ), slug генерируется автоматически.
+- Комментарии: вложенные (дерево до 5 уровней), reply, лайки, каскадное удаление.
+- WebSocket-каналы и Redis Pub/Sub для real-time событий.
+- Загрузка файлов (uploads), монтирование `/uploads`.
+- Метрики Prometheus (`/metrics`), health-check (`/health`).
 
-## Стек
+## Технологический стек
 
 - **FastAPI** — веб-фреймворк (REST + WebSocket)
 - **SQLAlchemy 2.0** (async) — ORM
@@ -25,6 +30,18 @@ REST API + WebSocket на FastAPI для контент-платформы: ст
 - **prometheus-fastapi-instrumentator** — метрики (`/metrics`)
 - **fakeredis** — Redis-заглушка для тестов
 - **Docker / Docker Compose** — развёртывание
+
+## Архитектура
+
+```mermaid
+flowchart LR
+    Client[Frontend / HTTP-клиенты] -->|HTTP/WS| FastAPI[FastAPI]
+    FastAPI -->|SQLAlchemy async| PG[(PostgreSQL)]
+    FastAPI -->|cache / pubsub| Redis[(Redis)]
+    FastAPI -->|WebSocket| WS[WebSocket-каналы]
+    Redis -->|Pub/Sub ws:*| WS
+    FastAPI -->|StaticFiles| Uploads[(Хранилище загруженных файлов)]
+```
 
 ## Структура проекта
 
@@ -75,7 +92,114 @@ content-api/
 ├── requirements.txt         # зависимости
 └── README.md
 ~~~
-## API
+
+## Быстрый запуск
+
+### Требования
+
+- Python 3.12+
+- Docker / Docker Compose (для БД и Redis)
+- PostgreSQL 15 и Redis (или через Docker)
+
+### Запуск через Docker Compose
+
+~~~bash
+# скопировать пример окружения
+copy .env.example .env
+
+# собрать и запустить (backend + PostgreSQL + Redis)
+docker compose up --build
+
+# остановить и удалить тома (включая БД — данные будут потеряны)
+docker compose down -v
+~~~
+
+Приложение будет доступно на `http://localhost:8000/api/v1/`, документация на `http://localhost:8000/docs`.
+
+В контейнере `entrypoint.sh` автоматически прогоняет `alembic upgrade head` перед стартом uvicorn, поэтому таблицы создадутся сами.
+
+Предупреждение: `docker compose down -v` удаляет тома, включая том базы данных (`pgdata`), что приводит к потере сохранённых данных.
+
+### Локальная разработка
+
+~~~bash
+# создать и активировать venv
+python -m venv .venv
+.venv\Scripts\activate
+
+# установить зависимости
+pip install -r requirements.txt
+
+# скопировать пример окружения
+copy .env.example .env
+# отредактировать .env под локальные данные (см. раздел Конфигурация)
+
+# поднять db и redis
+docker compose up db redis -d
+
+# применить миграции
+alembic upgrade head
+
+# запустить
+uvicorn app.main:app --reload
+~~~
+
+При старте приложения администратор создаётся автоматически из переменных `ADMIN_EMAIL` и `ADMIN_PASSWORD`, если они заданы.
+
+Документация: `http://localhost:8000/docs`
+
+## Конфигурация
+
+Переменные окружения (`.env`):
+
+| Переменная | По умолчанию | Описание |
+|------------|--------------|----------|
+| `APP_NAME` | `content-api` | Название приложения |
+| `ENVIRONMENT` | `local` | `local` / `development` / `production` |
+| `DEBUG` | `false` | Режим отладки |
+| `DATABASE_URL` | — | Строка подключения к PostgreSQL (asyncpg) |
+| `API_V1_PREFIX` | `/api/v1` | Префикс для всех REST-роутов |
+| `SECRET_KEY` | `change-me-in-production` | Секретный ключ для JWT (обязательно сменить в production) |
+| `ALGORITHM` | `HS256` | Алгоритм подписи JWT |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Время жизни access токена (минуты) |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Время жизни refresh токена (дни) |
+| `ADMIN_EMAIL` | `None` | Email администратора (создаётся при старте) |
+| `ADMIN_PASSWORD` | `None` | Пароль администратора (создаётся при старте) |
+| `CORS_ORIGINS` | `["*"]` | Разрешённые origins для CORS |
+| `REDIS_URL` | `redis://localhost:6379/0` | URL Redis для кэша и Pub/Sub |
+| `UPLOAD_DIR` | `uploads` | Каталог загруженных файлов |
+
+Пример `.env` для локального запуска приложения на хосте:
+
+~~~dotenv
+APP_NAME=content-api
+ENVIRONMENT=local
+DEBUG=true
+DATABASE_URL=postgresql+asyncpg://admin:secret@localhost:5432/content_db
+API_V1_PREFIX=/api/v1
+SECRET_KEY=change-me-in-production
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+REFRESH_TOKEN_EXPIRE_DAYS=7
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=change-me-admin-password
+CORS_ORIGINS=["*"]
+REDIS_URL=redis://localhost:6379/0
+UPLOAD_DIR=uploads
+~~~
+
+Пример `.env` для запуска приложения внутри Docker (значения подставляются docker-compose):
+
+~~~dotenv
+DATABASE_URL=postgresql+asyncpg://admin:secret@db:5432/content_db
+REDIS_URL=redis://redis:6379/0
+UPLOAD_DIR=/app/uploads
+CORS_ORIGINS=["*"]
+~~~
+
+Различия: при локальном запуске на хосте PostgreSQL доступен по `localhost`, Redis по `localhost`; при запуске внутри Docker — PostgreSQL по имени сервиса `db`, Redis по имени сервиса `redis`.
+
+## REST API
 
 Все REST-эндпоинты под префиксом `/api/v1`. WebSocket-эндпоинты — без префикса (`/ws/...`).
 
@@ -183,7 +307,9 @@ content-api/
 - Редактировать/удалять может только автор или админ. Удаление родителя каскадно удаляет детей (FK `ondelete="CASCADE"` + ORM cascade).
 - `updated_at` обновляется при редактировании.
 
-### WebSocket — `/ws/...`
+## WebSocket
+
+### Каналы и доступ
 
 | Путь | Канал | Доступ | Описание |
 |------|-------|--------|----------|
@@ -193,11 +319,19 @@ content-api/
 | `/ws/tags` | `tags` | аноним / авторизованный | Теги (created/updated/deleted) |
 | `/ws/users` | `users` | только superuser | Пользователи (created/updated/deleted) |
 
-- Для `/ws/users` JWT передаётся только для получения одноразового тикета: сначала `POST /api/v1/auth/ws-ticket` с `Authorization: Bearer <access_token>` (только `is_superuser`), затем подключение `/ws/users?ticket=<ticket>`. Ответ: `{"ticket": "<ticket>", "expires_in": 30}`.
-- Тикет одноразовый (сохраняется в Redis с TTL 30 секунд; при повторном использовании соединение закрывается кодом `1008`). JWT в query параметре `/ws/users` не принимается.
-- Для публичных каналов (`/ws/article/{article_id}`, `/ws/articles`, `/ws/categories`, `/ws/tags`) JWT в query `?token=` не требуется.
-- Клиент ничего не шлёт (read-only); сервер пушит события. Соединение держится до disconnect.
-- Формат сообщения:
+### Авторизация защищённого канала
+
+Для `/ws/users` JWT передаётся только для получения одноразового тикета: сначала `POST /api/v1/auth/ws-ticket` с `Authorization: Bearer <access_token>` (только `is_superuser`), затем подключение `/ws/users?ticket=<ticket>`. Ответ: `{"ticket": "<ticket>", "expires_in": 30}`.
+
+Тикет одноразовый (сохраняется в Redis с TTL 30 секунд; при повторном использовании соединение закрывается кодом `1008`). JWT в query параметре `/ws/users` не принимается.
+
+Для публичных каналов (`/ws/article/{article_id}`, `/ws/articles`, `/ws/categories`, `/ws/tags`) JWT в query `?token=` не требуется.
+
+### Формат сообщений и события
+
+Клиент ничего не шлёт (read-only); сервер пушит события. Соединение держится до disconnect.
+
+Формат сообщения:
 
 ~~~json
 {
@@ -208,7 +342,7 @@ content-api/
 }
 ~~~
 
-### События
+События:
 
 | Тип | Канал(ы) | Payload (data) |
 |-----|----------|----------------|
@@ -232,100 +366,7 @@ content-api/
 - Listener: `psubscribe("ws:*")` → `manager.broadcast(channel_key, event)`.
 - Если Redis недоступен — публикация логируется и не ломает запрос; listener не стартует.
 
-### Публичные эндпоинты (без auth)
-
-| Путь | Описание |
-|------|----------|
-| `/` | Статус приложения |
-| `/health` | Проверка здоровья (подключение к БД) |
-| `/metrics` | Prometheus метрики |
-| `/docs` | Swagger UI |
-| `/openapi.json` | OpenAPI схема |
-
-## Переменные окружения (`.env`)
-
-| Переменная | По умолчанию | Описание |
-|------------|--------------|----------|
-| `APP_NAME` | `content-api` | Название приложения |
-| `ENVIRONMENT` | `local` | `local` / `development` / `production` |
-| `DEBUG` | `false` | Режим отладки |
-| `DATABASE_URL` | — | Строка подключения к PostgreSQL (asyncpg) |
-| `API_V1_PREFIX` | `/api/v1` | Префикс для всех REST-роутов |
-| `SECRET_KEY` | `change-me-in-production` | Секретный ключ для JWT (обязательно сменить в production) |
-| `ALGORITHM` | `HS256` | Алгоритм подписи JWT |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Время жизни access токена (минуты) |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Время жизни refresh токена (дни) |
-| `ADMIN_EMAIL` | `None` | Email администратора (создаётся при старте) |
-| `ADMIN_PASSWORD` | `None` | Пароль администратора (создаётся при старте) |
-| `CORS_ORIGINS` | `*` | Разрешённые origins для CORS |
-| `REDIS_URL` | `redis://localhost:6379/0` | URL Redis для кэша и Pub/Sub |
-
-Пример `.env`:
-
-~~~dotenv
-APP_NAME=content-api
-ENVIRONMENT=local
-DEBUG=true
-DATABASE_URL=postgresql+asyncpg://admin:secret@db:5432/content_db
-API_V1_PREFIX=/api/v1
-SECRET_KEY=change-me-in-production
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=change-me-admin-password
-CORS_ORIGINS=*
-REDIS_URL=redis://redis:6379/0
-~~~
-
-## Запуск
-
-### Локально (без Docker)
-
-~~~bash
-# создать и активировать venv
-python -m venv .venv
-.venv\Scripts\activate
-
-# установить зависимости
-pip install -r requirements.txt
-
-# скопировать пример окружения
-copy .env.example .env
-# отредактировать .env под свои данные
-
-# поднять db и redis
-docker compose up db redis -d
-
-# применить миграции
-alembic upgrade head
-
-# запустить
-uvicorn app.main:app --reload
-~~~
-
-При старте приложения администратор создаётся автоматически из переменных `ADMIN_EMAIL` и `ADMIN_PASSWORD`, если они заданы.
-
-Документация: `http://localhost:8000/docs`
-
-### Через Docker Compose
-
-~~~bash
-# скопировать пример окружения
-copy .env.example .env
-
-# собрать и запустить
-docker compose up --build
-
-# остановить и удалить тома
-docker compose down -v
-~~~
-
-Приложение будет доступно на `http://localhost:8000/api/v1/`, документация на `http://localhost:8000/docs`.
-
-В контейнере `entrypoint.sh` автоматически прогоняет `alembic upgrade head` перед стартом uvicorn, поэтому таблицы создадутся сами.
-
-## Миграции
+## База данных и миграции
 
 ~~~bash
 # создать новую миграцию
@@ -335,7 +376,7 @@ alembic revision --autogenerate -m "описание изменений"
 alembic upgrade head
 ~~~
 
-Текущая цепочка миграций (head — `a1b2c3d4e5f6`):
+Текущая цепочка миграций (head — `164a177a34ad`):
 
 ~~~text
 2fc9bffdb785 (initial: articles)
@@ -344,15 +385,39 @@ alembic upgrade head
       → 572613ffbe71 (user.name NOT NULL)
         → 9c1d2e3f4a5b (likes)
           → a1b2c3d4e5f6 (comment nesting: parent_id, root_id, depth, updated_at)
+            → 8b8f3e185034 (avatar_url to users)
+              → 96c3f72a60ca (cover_url to articles)
+                → 164a177a34ad (comment indexes)
 ~~~
-## Тесты
+
+## Кэширование и Redis Pub/Sub
+
+- Кэширование статей (список и отдельные статьи) через Redis; инвалидация при мутациях и лайках.
+- `is_liked` в кэше хранится `false`, пересчитывается в роутере для текущего пользователя.
+- Redis Pub/Sub: каналы `ws:{channel}`; listener делает `psubscribe("ws:*")` и рассылает через `manager.broadcast`.
+- Если Redis недоступен — публикация логируется и не ломает запрос; listener не стартует.
+- Кэш и Pub/Sub используют один Redis-клиент; при недоступности Redis приложение стартует, но real-time и кэш работают ограниченно.
+- В Docker Compose `app` подключается к `db` и `redis` по именам сервисов; при локальном запуске на хосте — по `localhost`.
+- В Docker Compose `app` подключается к `db` и `redis` по именам сервисов; при локальном запуске на хосте — по `localhost`.
+
+## Мониторинг и служебные эндпоинты
+
+| Путь | Описание |
+|------|----------|
+| `/` | Статус приложения |
+| `/health` | Проверка здоровья (подключение к БД) |
+| `/metrics` | Prometheus метрики |
+| `/docs` | Swagger UI |
+| `/openapi.json` | OpenAPI схема |
+
+## Тестирование
 
 - **pytest** — фреймворк тестирования
 - **fakeredis** — Redis-заглушка для тестов
-- **coverage ~92%** — покрытие кода тестами
 - **ruff** — линтер и форматтер
 - **mypy** — статическая проверка типов
-- **123 теста** — REST, лайки, дерево комментариев, WS (менеджер, эндпоинты, интеграция с Pub/Sub), события
+- 197 тестов — REST, лайки, дерево комментариев, WS (менеджер, эндпоинты, интеграция с Pub/Sub), события
+- Покрытие в текущем прогоне: 40% (по `pytest --cov=app`); цифра зависит от окружения и набора тестов
 
 Запуск тестов:
 
@@ -361,6 +426,14 @@ pytest
 pytest --cov=app --cov-report=term-missing
 ~~~
 
-## Автор
+## Ограничения проекта
 
-william — 2026.
+- `SECRET_KEY` по умолчанию `change-me-in-production`; в production требуется сменить (иначе старт падает).
+- Админ создаётся только если заданы `ADMIN_EMAIL` и `ADMIN_PASSWORD`.
+- Вложенность комментариев ограничена `max_depth = 5` (схлопывание).
+- При недоступности Redis публикация событий логируется, listener не стартует.
+- Кэш `is_liked` хранит `false`, пересчёт на стороне роутера.
+
+## Связанный проект — frontend
+
+https://github.com/wk00FF/content-api-frontend
